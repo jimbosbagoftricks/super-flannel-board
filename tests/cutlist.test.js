@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { SHAPES } from "../site/geom.js";
+import { grow, strips, cutList, backing, frac, up8, STOCK } from "../site/cutlist.js";
+const two = (id, seam = 0.25) => grow(SHAPES[id].v.map(([x, y]) => [x * 2, y * 2]), seam);
+const area = (v) => v.reduce((a, [x, y], i) => { const [X, Y] = v[(i + 1) % v.length]; return a + x * Y - X * y; }, 0) / 2;
+const many = (shape, n, fabric = "a") => Array.from({ length: n }, () => ({ shape, side: 2, fabric }));
+
+test("seam allowance is the same distance from every edge", () => {
+  for (const id of Object.keys(SHAPES)) for (const d of [0.125, 0.25, 0.375]) {
+    const v = SHAPES[id].v.map(([x, y]) => [x * 2, y * 2]), g = grow(v, d);
+    v.forEach(([x, y], i) => { const [X, Y] = v[(i + 1) % v.length], l = Math.hypot(X - x, Y - y), far = (p) => ((p[0] - x) * (Y - y) - (p[1] - y) * (X - x)) / l; assert.ok(Math.abs(far(g[i]) - d) < 1e-9 && Math.abs(far(g[(i + 1) % v.length]) - d) < 1e-9, id); });
+  }
+});
+test("known strips, worked by hand at 1/4 in seams", () => {
+  // 45 diamond: 1.414 + 0.5 = 1.914 tall, cut 2; 2.707 apart plus 1.914 of slant: 14 fit in 42
+  assert.deepEqual([strips(two("d45"), 252, 42)].map((r) => [r.height, r.per, r.count])[0], [2, 14, 18]);
+  // square: 2.5, 16 fit. right triangle, legs 2.854, pairs make squares
+  assert.deepEqual([strips(two("square"), 17, 42)].map((r) => [r.height, r.per, r.count])[0], [2.5, 16, 2]);
+  // hexagon: 3.964 tall, 4.577 apart: 9
+  assert.deepEqual([strips(two("hexagon"), 9, 42)].map((r) => [r.height, r.per, r.count])[0], [4, 9, 1]);
+});
+test("strips never promise more pieces than the cloth can hold, and fit fat quarters", () => {
+  for (const id of Object.keys(SHAPES)) for (const w of [42, 21]) for (const seam of [0.125, 0.25, 0.375, 0.5]) {
+    const v = two(id, seam), r = strips(v, 100, w);
+    assert.ok(r.per * area(v) <= w * r.height + 1e-6, `${id} ${w}`); assert.ok(r.per * area(v) > w * r.height * 0.45, `${id} wasteful: ${r.per}`); assert.ok(r.count * r.per >= 100 && r.height <= 18);
+  }
+});
+test("counts by fabric and shape, with papers", () => {
+  const l = cutList([...many("d45", 252), ...many("d45", 5, "b"), ...many("hexagon", 3, "b")], 0.25, "yard");
+  assert.deepEqual(l.fabrics.map((f) => [f.fabric, f.n]), [["a", 252], ["b", 8]]); assert.equal(l.fabrics[0].yards, 1); // 18 x 2 in = 36 in
+  assert.deepEqual(l.papers.map((p) => [p.shape, p.n]), [["d45", 257], ["hexagon", 3]]);
+  // fat quarter: 21 wide holds 7, 9 strips each
+  assert.equal(cutList(many("d45", 63), 0.25, "fat").fabrics[0].quarters, 1); assert.equal(cutList(many("d45", 64), 0.25, "fat").fabrics[0].quarters, 2);
+});
+test("background and fractions", () => {
+  assert.deepEqual(backing(24, 24, 0.25), { w: 24.5, h: 24.5, panels: 1, yards: 0.75 });
+  assert.equal(backing(60, 40, 0.25).yards, 1.75); assert.equal(backing(60, 60, 0.25).panels, 2);
+  assert.deepEqual([2, 2.5, 2.25, 0.375, 1.875].map(frac), ["2", "2 1/2", "2 1/4", "3/8", "1 7/8"]); assert.equal(up8(1.914), 2); assert.equal(up8(2.5), 2.5);
+});
+
+test("rectangles: cut size, strips, no papers, and too big for a fat quarter", () => {
+  const R = (id, n) => Array.from({ length: n }, () => ({ shape: id, side: 1, fabric: "a" }));
+  let l = cutList([...R("rect:18x32", 1), ...many("d45", 5)], 0.25, "yard"), q = l.fabrics[0].rows[0];
+  assert.deepEqual(q.cut, [18.5, 32.5]); assert.deepEqual([q.height, q.per, q.count], [18.5, 1, 1]); assert.deepEqual(l.papers.map((p) => p.n), [5]);
+  q = cutList(R("rect:18x32", 2), 0.25, "yard").fabrics[0].rows[0]; assert.deepEqual([q.height, q.per, q.count], [32.5, 2, 1]); // side by side beats two rows
+  l = cutList([...R("rect:18x32", 1), ...R("rect:6x6", 4)], 0.25, "fat").fabrics[0]; assert.equal(l.quarters, 1); assert.equal(l.yards, 0.625); assert.ok(l.rows[0].yard);
+  assert.ok(cutList(R("rect:50x60", 1), 0.25, "yard").fabrics[0].rows[0].big);
+});
+
+import { bindingStrips } from "../site/cutlist.js";
+test("binding strips", () => { assert.deepEqual(bindingStrips(24, 24, 2.5), { count: 3, cut: 2.5, length: 106, yards: 0.25 }); });
