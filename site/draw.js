@@ -93,3 +93,38 @@ export function readInches(t) {
   const m = /^\s*(?:(\d*\.?\d+)|(?:(\d+)[\s-]+)?(\d+)\s*\/\s*(\d+))\s*(?:"|in)?\s*$/.exec(t || ""); if (!m) return 0;
   const n = m[1] ? +m[1] : (+m[2] || 0) + +m[3] / +m[4]; return Number.isFinite(n) && n > 0 && n <= 170 ? n : 0;
 }
+
+/**
+ * Where a corner being edited lands. `was` is where it started, between `prev` and `next`.
+ * It moves freely, but is drawn to the two lines that met there, so either one can be made
+ * longer or shorter without turning it. `rail` in the answer says which: 0 for prev's line, 1 for next's.
+ * level "full": also corners, grid points and its old spot. "edge": lines only. "none": the cursor.
+ */
+export function nudge(o) {
+  const { x, y, was, prev, next, reach, level } = o, at = [x, y], full = level === "full"; let best = { x, y, kind: "free", cost: Infinity };
+  if (level === "none") return best;
+  const offer = (p, kind, cost, more) => { if (cost < best.cost - 1e-9) best = { x: p[0], y: p[1], kind, cost, ...more }; };
+  if (full) {
+    for (const p of [was, ...o.corners]) if (dist(p, at) <= reach) offer(p, p === was ? "start" : "corner", dist(p, at)); if (best.cost < Infinity) return best;
+    if (o.grid) {
+      const t = rad(o.turn || 0), c = Math.cos(t), s = Math.sin(t), lx = x * c + y * s, ly = -x * s + y * c, pick = (l, n) => l.reduce((b, k) => (Math.abs(k - n) < Math.abs(b - n) ? k : b), Infinity), gx = pick(o.grid.x, lx), gy = pick(o.grid.y, ly), d = Math.hypot(gx - lx, gy - ly);
+      if (d <= reach * 1.4) offer([gx * c - gy * s, gx * s + gy * c], "grid", d);
+    }
+  }
+  const lines = [...o.edges, ...(full ? o.gridEdges || [] : [])];
+  [prev, next].forEach((from, rail) => {
+    const l = dist(from, was); if (l < 1e-6) return; const ux = (was[0] - from[0]) / l, uy = (was[1] - from[1]) / l, t = (x - from[0]) * ux + (y - from[1]) * uy, off = Math.abs((x - from[0]) * uy - (y - from[1]) * ux);
+    if (off > reach * 1.5 || t < 0.05) return; let s = t, near = reach;
+    for (const [p, q] of lines) { // sliding along the line, stop where it meets an edge or a grid line
+      const ex = q[0] - p[0], ey = q[1] - p[1], den = ux * ey - uy * ex; if (Math.abs(den) < 1e-6 * Math.hypot(ex, ey)) continue;
+      const r = ((p[0] - from[0]) * ey - (p[1] - from[1]) * ex) / den, k = ((p[0] - from[0]) * uy - (p[1] - from[1]) * ux) / den;
+      if (r > 0.05 && k > -1e-6 && k < 1 + 1e-6 && Math.abs(r - t) < near) { near = Math.abs(r - t); s = r; }
+    }
+    offer([from[0] + ux * s, from[1] + uy * s], "rail", off * 0.7, { rail });
+  });
+  for (const [p, q] of o.edges) {
+    const l = dist(p, q), k = Math.max(0, Math.min(1, ((x - p[0]) * (q[0] - p[0]) + (y - p[1]) * (q[1] - p[1])) / (l * l))), s = [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k], d = dist(s, at);
+    if (d <= reach) offer(s, "edge", d, { edge: [p, q] });
+  }
+  return best;
+}
