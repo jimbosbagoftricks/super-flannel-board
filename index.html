@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Super Flannel Board</title>
+<meta name="theme-color" content="#23302d">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon.svg">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<canvas id="board" aria-label="Quilt board"></canvas>
+
+<div id="updateBar" hidden><span>Update available</span><button id="updateNow">Update</button><button id="updateLater" class="quiet">Later</button></div>
+
+<header class="hud" id="file">
+  <strong>Super Flannel Board</strong>
+  <input id="name" aria-label="Design name" maxlength="60" spellcheck="false">
+  <div class="row">
+    <button data-act="new">New</button><button data-act="open">Open</button><button data-act="undo" title="Undo (Ctrl+Z)">Undo</button><button data-act="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button data-act="save" title="Save to the same file (Ctrl+S)">Save</button><button data-act="saveas" title="Choose a file (Ctrl+Shift+S)">Save as</button><button data-act="image" title="Save a picture of the quilt">Picture</button>
+  </div>
+  <div id="saved"></div>
+  <input type="file" id="openFile" accept=".json,application/json" hidden>
+</header>
+
+<aside class="hud" id="fabrics">
+  <div id="parts">
+    <h2>Shapes <b id="shapeName"></b></h2>
+    <div id="shapes"></div>
+    <div class="field" id="rectField">Width × height <span><input type="number" id="rectW" min="0.5" max="120" step="0.5" aria-label="Rectangle width in inches"> × <input type="number" id="rectH" min="0.5" max="120" step="0.5" aria-label="Rectangle height in inches"></span></div>
+    <h2>Fabrics</h2>
+    <div id="swatches"></div>
+  </div>
+  <label class="field">Plain color <input type="color" id="plain" value="#d8a13a"></label>
+  <label class="field" id="scaleField">Photo shows <span><input type="number" id="printWidth" min="0.5" max="60" step="0.5" placeholder="Auto"> in</span></label>
+</aside>
+
+<section class="hud" id="sym" aria-label="Symmetry and snapping">
+  <button id="symBtn" class="dial" title="X: more copies. Shift+X or right-click: fewer"><svg id="symIcon" viewBox="-50 -50 100 100"></svg><b id="symN"></b><kbd>X</kbd></button>
+  <div class="stack">
+    <button id="modeBtn"><kbd>R</kbd><span>Copies</span><b id="modeVal"></b></button>
+    <button id="pivotBtn"><kbd>F</kbd><span>Around</span><b id="pivotVal"></b></button>
+    <button id="matchBtn"><kbd>M</kbd><span>Match neighbor</span><b id="matchVal"></b></button>
+    <button id="stepBtn"><kbd>C</kbd><span>Angle snap</span><b id="stepVal"></b></button>
+  </div>
+</section>
+
+<div id="right">
+<section class="hud" id="quilt">
+  <h2 id="quiltTitle">Quilt</h2>
+  <button id="outlineBtn" class="quiltOnly"><kbd>O</kbd><span>Outline</span><b id="outlineVal"></b></button>
+  <div class="field">Size <span><input type="number" id="outW" min="4" max="120" step="1" aria-label="Width in inches"> × <input type="number" id="outH" min="4" max="120" step="1" aria-label="Height in inches"> in</span></div>
+  <div class="field quiltOnly">Turned <span><button id="outlineLeft" aria-label="Turn outline left" title="Turn left (Shift+Q)">↺</button> <input type="number" id="outA" step="1" aria-label="Outline angle in degrees">° <button id="outlineRight" aria-label="Turn outline right" title="Turn right (Shift+E)">↻</button></span></div>
+  <div class="field">Background <button id="bgBtn" aria-haspopup="true"><i id="bgChip"></i>Change</button></div>
+  <div class="field quiltOnly">Binding <button id="bindBtn" aria-haspopup="true"><i id="bindChip"></i><span id="bindVal"></span></button></div>
+  <div class="field"><span>Pieces <b id="count">0</b></span> <button id="listBtn" title="Cut list (L)">Cut list</button></div>
+  <button id="trashBtn"><kbd>T</kbd><span>Delete tool</span><b id="trashVal"></b></button>
+  <button id="blocksBtn"><kbd>B</kbd><span>Blocks</span><b id="blocksVal"></b></button>
+  <div id="warn" role="status" hidden></div>
+</section>
+<section class="hud" id="blocks" hidden><h2>Blocks <button id="blocksShut" aria-label="Close blocks panel">×</button></h2><div id="blockBody"></div></section>
+</div>
+
+<section class="hud" id="keys"><h2>Controls <kbd>H</kbd></h2><dl id="keyList"></dl></section>
+<div class="hud" id="status" role="status"></div>
+<div id="toast" role="status"></div>
+<div class="pop" id="menu" role="dialog" aria-label="Piece menu" hidden></div>
+<div class="pop" id="bgPop" role="dialog" aria-label="Background" hidden></div>
+<div class="pop" id="rolePop" role="dialog" aria-label="Fabric" hidden></div>
+<div class="pop" id="cellPop" role="dialog" aria-label="Block menu" hidden></div>
+<div id="cut" role="dialog" aria-modal="true" aria-labelledby="cutTitle" hidden>
+  <div id="cutBox">
+    <h3 id="cutTitle"></h3>
+    <canvas id="cutPhoto" tabindex="0" aria-label="Fabric photo. Arrow keys move the outline"></canvas>
+    <div id="cutSide">
+      <canvas id="cutPreview" aria-label="Preview"></canvas>
+      <div id="cutTools">
+        <div class="seg" id="cutWho"><button id="cutWhole"></button><button id="cutOne">Just this one</button></div>
+        <p>Drag to move. Square handles or scroll to scale. Round handle to turn.</p>
+        <p><kbd>Q</kbd> <kbd>E</kbd> turn <span id="cutStep"></span> &nbsp; <kbd>C</kbd> angle snap</p>
+        <label class="field">Turned <span><input type="number" id="cutAngle" step="1"> °</span></label>
+        <label class="field">Photo shows <span><input type="number" id="cutWidth" min="0.5" max="60" step="0.5"> in of fabric</span></label>
+        <div class="field">Outline <div class="seg"><button id="cutLargest">Largest</button><button id="cutActual">Actual size</button></div></div>
+        <p>Scaling changes every piece cut from this fabric.</p>
+        <div class="row"><button id="cutCancel">Cancel</button><button id="cutDone">Done</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="list" class="shade" role="dialog" aria-modal="true" aria-labelledby="listTitle" hidden>
+  <div id="listBox">
+    <h3 id="listTitle"></h3>
+    <p id="listSub"></p>
+    <div id="listTools">
+      <label>Seam allowance <select id="listSeam"><option value="0.125">1/8 in</option><option value="0.25">1/4 in</option><option value="0.375">3/8 in</option><option value="0.5">1/2 in</option></select></label>
+      <label>Fabric <select id="listStock"><option value="yard">Yardage, 42 in usable</option><option value="fat">Fat quarters, 18 × 21 in</option></select></label>
+    </div>
+    <div id="listBody"></div>
+    <div class="row" id="listEnd"><button id="listCopy">Copy</button><button id="listPrint">Print</button><button id="listClose">Close</button></div>
+  </div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,196 @@
+// Pure geometry: inches, y down, angles in degrees (clockwise on screen).
+// A piece is {shape, x, y, rot, side}: centroid, direction of its point, side length.
+export const TAU = Math.PI * 2;
+const rad = (d) => (d * Math.PI) / 180;
+export const mod = (a, n) => ((a % n) + n) % n;
+/** Signed smallest difference a-b on a circle of `period` degrees. */
+export const adiff = (a, b, period = 180) => { const d = mod(a - b, period); return d > period / 2 ? d - period : d; };
+const sin = (d) => Math.sin(rad(d)), cos = (d) => Math.cos(rad(d)), Q = Math.SQRT1_2;
+const rhomb = (a) => [[cos(a / 2), 0], [0, sin(a / 2)], [-cos(a / 2), 0], [0, -sin(a / 2)]];
+const regular = (n, first = 0) => Array.from({ length: n }, (_, k) => [cos(first + (360 * k) / n) / (2 * sin(180 / n)), sin(first + (360 * k) / n) / (2 * sin(180 / n))]);
+
+// Corners for a 1 inch side, all wound the same way. Every shape is convex and
+// symmetric about its own x axis, so a mirrored piece is just a turned one.
+// `points` are the corners that may land on the symmetry centre (default: all).
+export const SHAPES = {
+  d45: { name: "45° diamond", v: rhomb(45), points: [0, 2] },
+  d60: { name: "60° diamond", v: rhomb(60), points: [0, 2] },
+  d72: { name: "72° diamond", v: rhomb(72), points: [0, 2] },
+  d30: { name: "30° diamond", v: rhomb(30), points: [0, 2] },
+  hexagon: { name: "Hexagon", v: regular(6) },
+  halfhex: { name: "Half hexagon", v: [[0, -1], [0, 1], [-sin(60), 0.5], [-sin(60), -0.5]] },
+  honeycomb: { name: "Honeycomb", v: [[0.5 + Q, 0], [0.5, Q], [-0.5, Q], [-0.5 - Q, 0], [-0.5, -Q], [0.5, -Q]], points: [0, 3] },
+  triangle: { name: "Triangle", v: regular(3) },
+  square: { name: "Square", v: regular(4, 45) },
+  righttri: { name: "Right triangle", v: [[Q, 0], [0, Q], [0, -Q]] },
+  kite: { name: "Kite", v: [[1, 0], [0.25, sin(60) / 2], [0, 0], [0.25, -sin(60) / 2]], points: [0] }, // six make a hexagon of this side
+  pentagon: { name: "Pentagon", v: regular(5) },
+  octagon: { name: "Octagon", v: regular(8, 22.5) },
+};
+function prepare(s) { // centre on the centroid, then precompute
+  let a = 0, cx = 0; const n = s.v.length;
+  s.v.forEach(([x, y], i) => { const [X, Y] = s.v[(i + 1) % n], c = x * Y - X * y; a += c; cx += (x + X) * c; });
+  s.v = s.v.map(([x, y]) => [x - cx / (3 * a), y]);
+  s.points ??= s.v.map((_, i) => i);
+  s.r = Math.max(...s.v.map(([x, y]) => Math.hypot(x, y)));
+  s.dir = s.v.map(([x, y], i) => { const [X, Y] = s.v[(i + 1) % n]; return (Math.atan2(Y - y, X - x) * 180) / Math.PI; });
+  const xs = s.v.map((p) => p[0]), ys = s.v.map((p) => p[1]);
+  s.box = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  return s;
+}
+Object.values(SHAPES).forEach(prepare);
+
+// Rectangles carry their size in inches in the name, "rect:18x32" (width x
+// height when upright), and always have side 1.
+const made = new Map();
+export const isRect = (id) => /^rect:/.test(id);
+export const rectId = (w, h) => `rect:${+w.toFixed(3)}x${+h.toFixed(3)}`;
+export function rectSize(id) { const m = /^rect:(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(id), d = m && [+m[1], +m[2]]; return d && d.every((n) => n >= 0.5 && n <= 120) ? d : null; }
+/** The shape for a name, or null if there is no such shape. */
+export function shapeOf(id = "d45") {
+  if (Object.hasOwn(SHAPES, id)) return SHAPES[id];
+  if (!made.has(id)) { const d = isRect(id) && rectSize(id); if (!d) return null; const [w, h] = [d[0] / 2, d[1] / 2]; made.set(id, prepare({ name: `Rectangle ${d[0]} × ${d[1]} in`, v: [[h, -w], [h, w], [-h, w], [-h, -w]] })); }
+  return made.get(id);
+}
+const def = (p) => shapeOf(p.shape), radius = (p) => def(p).r * p.side;
+
+export function verts(p) {
+  const c = cos(p.rot) * p.side, s = sin(p.rot) * p.side;
+  return def(p).v.map(([x, y]) => [p.x + c * x - s * y, p.y + s * x + c * y]);
+}
+
+/** Symmetry copies. Mirror gives every radial spoke a reflected twin. */
+export function ops(sym) {
+  const out = [];
+  for (const m of sym.mode === "mirror" ? [false, true] : [false])
+    for (let k = 0; k < sym.n; k++) out.push({ a: (360 * k) / sym.n, m });
+  return out;
+}
+export function applyOp(op, p, sym) {
+  let dx = p.x - sym.cx, dy = p.y - sym.cy, r = p.rot;
+  if (op.m) { dx = -dx; r = 180 - r; }
+  const c = Math.cos(rad(op.a)), s = Math.sin(rad(op.a));
+  return { ...p, x: sym.cx + dx * c - dy * s, y: sym.cy + dx * s + dy * c, rot: mod(r + op.a, 360) };
+}
+export function invertOp(op, p, sym) {
+  let dx = p.x - sym.cx, dy = p.y - sym.cy, r = p.rot - op.a;
+  const c = Math.cos(rad(-op.a)), s = Math.sin(rad(-op.a));
+  [dx, dy] = [dx * c - dy * s, dx * s + dy * c];
+  if (op.m) { dx = -dx; r = 180 - r; }
+  return { ...p, x: sym.cx + dx, y: sym.cy + dy, rot: mod(r, 360) };
+}
+/** Same shape covering the same spot, however it was turned to get there. */
+export function same(p, q) {
+  if ((p.shape || "d45") !== (q.shape || "d45") || Math.hypot(p.x - q.x, p.y - q.y) > 0.01) return false;
+  const B = verts(q); return verts(p).every(([x, y]) => B.some(([X, Y]) => Math.hypot(x - X, y - Y) < 0.02));
+}
+
+/** All copies of `lead`, which sits in slot `slot`. Coinciding copies merge. */
+export function copies(lead, sym, slot = 0) {
+  const list = ops(sym); if (slot >= list.length) slot = 0;
+  const base = invertOp(list[slot], lead, sym), out = [{ ...lead, slot }];
+  list.forEach((op, i) => {
+    if (i === slot) return;
+    const q = applyOp(op, base, sym);
+    if (!out.some((o) => same(o, q))) out.push({ ...q, slot: i });
+  });
+  return out;
+}
+
+/** True when two pieces share area; touching edges and corners do not count. */
+export function overlaps(p, q, eps = 0.01) {
+  if (Math.hypot(p.x - q.x, p.y - q.y) > radius(p) + radius(q)) return false;
+  const A = verts(p), B = verts(q);
+  for (const poly of [A, B]) for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length], l = Math.hypot(x2 - x1, y2 - y1);
+    const nx = (y2 - y1) / l, ny = (x1 - x2) / l;
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, y] of A) { const d = x * nx + y * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const [x, y] of B) { const d = x * nx + y * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    if (a1 <= b0 + eps || b1 <= a0 + eps) return false;
+  }
+  return true;
+}
+export function contains(p, x, y) {
+  const V = verts(p);
+  return V.every(([ax, ay], i) => { const [bx, by] = V[(i + 1) % V.length]; return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= -1e-9; });
+}
+
+/**
+ * Where a held piece lands.
+ * level "full": edges flush and corners matched. "edge": flush, free to slide.
+ * "none": exactly at the cursor. Edges only pull a piece round by up to half
+ * the angle step, so the rotation keys always stay in charge.
+ */
+export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level }) {
+  const me = shapeOf(shape), size = rectSize(shape), unit = size ? Math.max(1, Math.min(4, Math.min(...size) / 3)) : side, // how far snapping reaches
+    free = { shape, x, y, rot, side, kind: "free", parent: null };
+  if (level === "none") return free;
+  const near = pieces.filter((q) => Math.hypot(q.x - x, q.y - y) < radius(q) + me.r * side + unit);
+  const tol = step ? Math.min(22.5, step / 2) + 1e-6 : 4;
+  let best = null;
+  const offer = (c, cost) => {
+    if (near.some((q) => overlaps(c, q))) cost += unit * 0.4;
+    if (!best || cost < best.cost - 1e-6) best = { ...c, cost };
+  };
+  for (const q of near) {
+    const V = verts(q);
+    for (let i = 0; i < V.length; i++) {
+      const A = V[i], B = V[(i + 1) % V.length], len = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      const ux = (B[0] - A[0]) / len, uy = (B[1] - A[1]) / len, nx = uy, ny = -ux; // n points out of q
+      for (let j = 0; j < me.v.length; j++) {
+        // flush means our edge runs opposite to the target edge
+        const turn = adiff(q.rot + def(q).dir[i] + 180 - me.dir[j], rot, 360);
+        if (Math.abs(turn) > tol) continue;
+        const r = rot + turn, W = verts({ shape, x: 0, y: 0, rot: r, side }), P0 = W[j], P1 = W[(j + 1) % W.length];
+        const own = Math.hypot(P1[0] - P0[0], P1[1] - P0[1]);
+        const rx = x + P1[0] - A[0], ry = y + P1[1] - A[1], perp = rx * nx + ry * ny, t = rx * ux + ry * uy;
+        const at = (tt) => ({ shape, x: A[0] + ux * tt - P1[0], y: A[1] + uy * tt - P1[1], rot: mod(r, 360), side, kind: "edge", parent: q, edge: [A, B] });
+        const flush = Math.abs(perp) < unit * 0.35 && t > -own * 0.98 && t < len * 0.98;
+        if (level === "edge") {
+          if (flush) offer(at(t), Math.abs(perp));
+        } else {
+          // edges of different lengths have no single matching spot: corners win, but anywhere along the edge will do
+          if (flush && Math.abs(len - own) > 0.01) offer(at(t), Math.abs(perp) + unit * 0.45);
+          for (const tt of [0, len - own]) { // line up either end
+          const d = Math.hypot(perp, t - tt);
+          if (d < unit * 0.6) offer({ ...at(tt), kind: "corner" }, d);
+          }
+        }
+      }
+    }
+  }
+  if (level === "full") {
+    const W = verts({ shape, x: 0, y: 0, rot, side });
+    const tryPoint = (tx, ty, corners, reach, extra, parent) => {
+      for (const i of corners) {
+        const cx = tx - W[i][0], cy = ty - W[i][1], d = Math.hypot(cx - x, cy - y);
+        if (d < reach) offer({ shape, x: cx, y: cy, rot: mod(rot, 360), side, kind: "point", parent, point: [tx, ty] }, d + extra);
+      }
+    };
+    tryPoint(pivot.cx, pivot.cy, me.points, pieces.length || size ? unit * 0.45 : side * (me.r + 0.3), 0, null);
+    // a piece may sit squarely on the centre when every copy lands on itself
+    const mid = { shape, x: pivot.cx, y: pivot.cy, rot: mod(rot, 360), side }, off = Math.hypot(pivot.cx - x, pivot.cy - y);
+    if (off < unit * 0.3 && pivot.n && copies(mid, pivot).length === 1) offer({ ...mid, kind: "point", parent: null, point: [mid.x, mid.y] }, off);
+    for (const q of near) for (const [vx, vy] of verts(q)) tryPoint(vx, vy, me.v.map((_, i) => i), unit * 0.3, unit * 0.25, q);
+  }
+  return best || free;
+}
+
+/**
+ * Where a piece is cut from a photo W x H inches. p.a turns the outline on the
+ * photo; x, y is the corner of the turned outline's bounding box, and ox, oy
+ * is the piece's middle within that box. p.u, p.v (0..1) are its place in the
+ * room left over, so a cut can never run off the fabric.
+ */
+export function cutOf(p, W, H) {
+  const V = verts({ shape: p.shape, side: p.side, x: 0, y: 0, rot: p.a || 0 }), xs = V.map((q) => q[0]), ys = V.map((q) => q[1]);
+  const bx = Math.min(...xs), by = Math.min(...ys), w = Math.max(...xs) - bx, h = Math.max(...ys) - by, k = Math.max(1, w / W, h / H);
+  return { w, h, W: W * k, H: H * k, x: (p.u || 0) * (W * k - w), y: (p.v || 0) * (H * k - h), ox: -bx, oy: -by };
+}
+/** Put the piece's middle at fractions fx, fy of the photo, as near as the edges allow. */
+export function centerCut(p, W, H, fx, fy) {
+  const c = cutOf(p, W, H), at = (f, all, own, o) => (all - own < 1e-9 ? 0 : Math.min(1, Math.max(0, (f * all - o) / (all - own))));
+  p.u = at(fx, c.W, c.w, c.ox); p.v = at(fy, c.H, c.h, c.oy);
+}
+export const cutCenter = (p, W, H) => { const c = cutOf(p, W, H); return [(c.x + c.ox) / c.W, (c.y + c.oy) / c.H]; };
