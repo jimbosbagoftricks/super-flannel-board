@@ -1,5 +1,7 @@
 // Pure geometry: inches, y down, angles in degrees (clockwise on screen).
 // A piece is {shape, x, y, rot, side}: centroid, direction of its point, side length.
+import { isPoly, polyOf, mirrored, parts, inside } from "./poly.js";
+export { isPoly } from "./poly.js";
 export const TAU = Math.PI * 2;
 const rad = (d) => (d * Math.PI) / 180;
 export const mod = (a, n) => ((a % n) + n) % n;
@@ -30,7 +32,7 @@ export const SHAPES = {
 function prepare(s) { // centre on the centroid, then precompute
   let a = 0, cx = 0; const n = s.v.length;
   s.v.forEach(([x, y], i) => { const [X, Y] = s.v[(i + 1) % n], c = x * Y - X * y; a += c; cx += (x + X) * c; });
-  s.v = s.v.map(([x, y]) => [x - cx / (3 * a), y]);
+  if (!s.drawn) s.v = s.v.map(([x, y]) => [x - cx / (3 * a), y]);
   s.points ??= s.v.map((_, i) => i);
   s.r = Math.max(...s.v.map(([x, y]) => Math.hypot(x, y)));
   s.dir = s.v.map(([x, y], i) => { const [X, Y] = s.v[(i + 1) % n]; return (Math.atan2(Y - y, X - x) * 180) / Math.PI; });
@@ -49,15 +51,22 @@ export function rectSize(id) { const m = /^rect:(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$
 /** The shape for a name, or null if there is no such shape. */
 export function shapeOf(id = "d45") {
   if (Object.hasOwn(SHAPES, id)) return SHAPES[id];
+  if (isPoly(id) && !made.has(id)) { const v = polyOf(id); if (!v) return null; made.set(id, prepare({ name: "Drawn shape", v, drawn: true, parts: parts(v) })); }
   if (!made.has(id)) { const d = isRect(id) && rectSize(id); if (!d) return null; const [w, h] = [d[0] / 2, d[1] / 2]; made.set(id, prepare({ name: `Rectangle ${d[0]} × ${d[1]} in`, v: [[h, -w], [h, w], [-h, w], [-h, -w]] })); }
   return made.get(id);
 }
+/** Shapes that carry their own size in inches: rectangles and drawn shapes. */
+export const sized = (id) => isRect(id) || isPoly(id);
 const def = (p) => shapeOf(p.shape), radius = (p) => def(p).r * p.side;
 
 export function verts(p) {
   const c = cos(p.rot) * p.side, s = sin(p.rot) * p.side;
   return def(p).v.map(([x, y]) => [p.x + c * x - s * y, p.y + s * x + c * y]);
 }
+
+const place = (p, v) => { const c = cos(p.rot) * p.side, s = sin(p.rot) * p.side; return v.map(([x, y]) => [p.x + c * x - s * y, p.y + s * x + c * y]); };
+const solids = (p) => (def(p).parts || [def(p).v]).map((v) => place(p, v)); // convex parts
+const flipped = (op, p) => (op.m && isPoly(p.shape || "") ? { shape: mirrored(p.shape) } : null); // only drawn shapes can be lopsided
 
 /** Symmetry copies. Mirror gives every radial spoke a reflected twin. */
 export function ops(sym) {
@@ -70,19 +79,19 @@ export function applyOp(op, p, sym) {
   let dx = p.x - sym.cx, dy = p.y - sym.cy, r = p.rot;
   if (op.m) { dx = -dx; r = 180 - r; }
   const c = Math.cos(rad(op.a)), s = Math.sin(rad(op.a));
-  return { ...p, x: sym.cx + dx * c - dy * s, y: sym.cy + dx * s + dy * c, rot: mod(r + op.a, 360) };
+  return { ...p, ...flipped(op, p), x: sym.cx + dx * c - dy * s, y: sym.cy + dx * s + dy * c, rot: mod(r + op.a, 360) };
 }
 export function invertOp(op, p, sym) {
   let dx = p.x - sym.cx, dy = p.y - sym.cy, r = p.rot - op.a;
   const c = Math.cos(rad(-op.a)), s = Math.sin(rad(-op.a));
   [dx, dy] = [dx * c - dy * s, dx * s + dy * c];
   if (op.m) { dx = -dx; r = 180 - r; }
-  return { ...p, x: sym.cx + dx, y: sym.cy + dy, rot: mod(r, 360) };
+  return { ...p, ...flipped(op, p), x: sym.cx + dx, y: sym.cy + dy, rot: mod(r, 360) };
 }
 /** Same shape covering the same spot, however it was turned to get there. */
 export function same(p, q) {
-  if ((p.shape || "d45") !== (q.shape || "d45") || Math.hypot(p.x - q.x, p.y - q.y) > 0.01) return false;
-  const B = verts(q); return verts(p).every(([x, y]) => B.some(([X, Y]) => Math.hypot(x - X, y - Y) < 0.02));
+  if (((p.shape || "d45") !== (q.shape || "d45") && !(isPoly(p.shape || "") && isPoly(q.shape || ""))) || Math.hypot(p.x - q.x, p.y - q.y) > 0.01) return false;
+  const A = verts(p), B = verts(q); return A.length === B.length && A.every(([x, y]) => B.some(([X, Y]) => Math.hypot(x - X, y - Y) < 0.02));
 }
 
 /** All copies of `lead`, which sits in slot `slot`. Coinciding copies merge. */
@@ -100,7 +109,9 @@ export function copies(lead, sym, slot = 0) {
 /** True when two pieces share area; touching edges and corners do not count. */
 export function overlaps(p, q, eps = 0.01) {
   if (Math.hypot(p.x - q.x, p.y - q.y) > radius(p) + radius(q)) return false;
-  const A = verts(p), B = verts(q);
+  const P = solids(p), Q = solids(q); return P.some((A) => Q.some((B) => clash(A, B, eps)));
+}
+function clash(A, B, eps) {
   for (const poly of [A, B]) for (let i = 0; i < poly.length; i++) {
     const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length], l = Math.hypot(x2 - x1, y2 - y1);
     const nx = (y2 - y1) / l, ny = (x1 - x2) / l;
@@ -112,7 +123,7 @@ export function overlaps(p, q, eps = 0.01) {
   return true;
 }
 export function contains(p, x, y) {
-  const V = verts(p);
+  const V = verts(p); if (def(p).parts?.length > 1) return inside(V, x, y);
   return V.every(([ax, ay], i) => { const [bx, by] = V[(i + 1) % V.length]; return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= -1e-9; });
 }
 
@@ -124,7 +135,7 @@ export function contains(p, x, y) {
  * A piece with `guide` (a direction) is an edge to line up with, not a thing to avoid.
  */
 export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level }) {
-  const me = shapeOf(shape), size = rectSize(shape), unit = size ? Math.max(1, Math.min(4, Math.min(...size) / 3)) : side, // how far snapping reaches
+  const me = shapeOf(shape), size = rectSize(shape) || (isPoly(shape) ? [me.box.w, me.box.h] : null), unit = size ? Math.max(isPoly(shape) ? 0.5 : 1, Math.min(4, Math.min(...size) / 3)) : side, // how far snapping reaches
     free = { shape, x, y, rot, side, kind: "free", parent: null };
   if (level === "none") return free;
   const near = pieces.filter((q) => Math.hypot(q.x - x, q.y - y) < radius(q) + me.r * side + unit);

@@ -27,10 +27,11 @@
 
 <aside class="hud" id="fabrics">
   <div id="parts">
-    <div class="seg" id="tabs" role="tablist"><button role="tab" data-tab="paper">Paper piecing</button><button role="tab" data-tab="blocks">Blocks</button></div>
+    <div class="seg" id="tabs" role="tablist"><button role="tab" data-tab="paper">Paper piecing</button><button role="tab" data-tab="blocks">Blocks</button><button role="tab" data-tab="shapes">My shapes</button></div>
     <h2 id="shapeName"></h2>
     <div id="shapes"></div>
     <div id="built" hidden></div>
+    <div id="mine" hidden></div>
     <div class="field" id="rectField">Width × height <span><input type="number" id="rectW" min="0.5" max="120" step="0.5" aria-label="Rectangle width in inches"> × <input type="number" id="rectH" min="0.5" max="120" step="0.5" aria-label="Rectangle height in inches"></span></div>
     <h2>Fabrics</h2>
     <div id="swatches"></div>
@@ -63,6 +64,19 @@
   <button id="toolsBtn" aria-haspopup="true"><span id="toolsName"></span><b>…</b></button>
   <div id="warn" role="status" hidden></div>
 </section>
+<section class="hud" id="drawBox" hidden>
+  <h2><span id="drawTitle"></span> <button id="drawShut" aria-label="Put the tool away">×</button></h2>
+  <button id="gridBtn" class="wide"><kbd>G</kbd><span>Grid</span><b id="gridVal"></b></button>
+  <label class="field">Lines <select id="gridKind"><option value="size">By size</option><option value="even">Divide evenly</option></select></label>
+  <label class="field" id="gridBySize">Every <span><input type="number" id="gridSize" min="0.25" max="24" step="0.25"> in</span></label>
+  <div class="field" id="gridByCount">Across × down <span><input type="number" id="gridAcross" min="1" max="60" aria-label="Spaces across"> × <input type="number" id="gridDown" min="1" max="60" aria-label="Spaces down"></span></div>
+  <div id="lenBox">
+    <label class="field">Length <select id="lenKind"><option value="pick">Pick a length</option><option value="type">Type a number</option></select></label>
+    <div id="lenPicks" class="seg"></div>
+    <label class="field" id="lenField">Next line <span><input id="lenType" placeholder="Any" maxlength="10" autocomplete="off"> in</span></label>
+  </div>
+  <div class="row" id="editRow"><button id="editCancel">Cancel</button><button id="editDone" class="main">Done</button></div>
+</section>
 <section class="hud" id="blocks" hidden><h2><span id="blocksTitle"></span> <button id="blocksShut" aria-label="Close this panel">×</button></h2><div id="blockBody"></div></section>
 </div>
 
@@ -70,6 +84,7 @@
 <div class="hud" id="status" role="status"></div>
 <div id="toast" role="status"></div>
 <div class="pop" id="menu" role="dialog" aria-label="Piece menu" hidden></div>
+<div class="pop" id="shapePop" role="dialog" aria-label="Shape" hidden></div>
 <div class="pop" id="bgPop" role="dialog" aria-label="Background" hidden></div>
 <div class="pop" id="toolsPop" role="dialog" aria-label="Tools" hidden></div>
 <div class="pop" id="rolePop" role="dialog" aria-label="Fabric" hidden></div>
@@ -86,7 +101,7 @@
         <p><kbd>Q</kbd> <kbd>E</kbd> turn <span id="cutStep"></span> &nbsp; <kbd>C</kbd> angle snap</p>
         <label class="field">Turned <span><input type="number" id="cutAngle" step="1"> °</span></label>
         <label class="field">Photo shows <span><input type="number" id="cutWidth" min="0.5" max="60" step="0.5"> in of fabric</span></label>
-        <div class="field">Outline <div class="seg"><button id="cutLargest">Largest</button><button id="cutActual">Actual size</button></div></div>
+        <div class="field" id="cutSize">Outline <div class="seg"><button id="cutLargest">Largest</button><button id="cutActual">Actual size</button></div></div>
         <p>Scaling changes every piece cut from this fabric.</p>
         <div class="row"><button id="cutCancel">Cancel</button><button id="cutDone">Done</button></div>
       </div>
