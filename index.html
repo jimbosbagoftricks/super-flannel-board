@@ -57,10 +57,10 @@
   <div class="field quiltOnly">Turned <span><button id="outlineLeft" aria-label="Turn outline left" title="Turn left (Shift+Q)">↺</button> <input type="number" id="outA" step="1" aria-label="Outline angle in degrees">° <button id="outlineRight" aria-label="Turn outline right" title="Turn right (Shift+E)">↻</button></span></div>
   <div class="field">Background <button id="bgBtn" aria-haspopup="true"><i id="bgChip"></i>Change</button></div>
   <div class="field quiltOnly">Binding <button id="bindBtn" aria-haspopup="true"><i id="bindChip"></i><span id="bindVal"></span></button></div>
-  <div class="field"><span>Pieces <b id="count">0</b></span> <button id="listBtn" title="Cut list (L)">Cut list</button></div>
+  <div class="field">Pieces <b id="count">0</b></div>
   <button id="trashBtn"><kbd>T</kbd><span>Delete tool</span><b id="trashVal"></b></button>
-  <button id="shuffleBtn" title="Cut every piece from a new spot on its fabric"><kbd>S</kbd><span>Shuffle cutouts</span></button>
   <button id="blocksBtn"><kbd>B</kbd><span>Repeat blocks</span><b id="blocksVal"></b></button>
+  <button id="toolsBtn" aria-haspopup="true"><span id="toolsName"></span><b>…</b></button>
   <div id="warn" role="status" hidden></div>
 </section>
 <section class="hud" id="blocks" hidden><h2><span id="blocksTitle"></span> <button id="blocksShut" aria-label="Close this panel">×</button></h2><div id="blockBody"></div></section>
@@ -71,6 +71,7 @@
 <div id="toast" role="status"></div>
 <div class="pop" id="menu" role="dialog" aria-label="Piece menu" hidden></div>
 <div class="pop" id="bgPop" role="dialog" aria-label="Background" hidden></div>
+<div class="pop" id="toolsPop" role="dialog" aria-label="Tools" hidden></div>
 <div class="pop" id="rolePop" role="dialog" aria-label="Fabric" hidden></div>
 <div class="pop" id="cellPop" role="dialog" aria-label="Block menu" hidden></div>
 <div id="cut" role="dialog" aria-modal="true" aria-labelledby="cutTitle" hidden>
