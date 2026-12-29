@@ -2,7 +2,7 @@ import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, sha
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.16.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.17.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -442,7 +442,7 @@ function keys() {
     : hand
     ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
     : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
-  L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Middle", "Drag to pan"], ["0", "Fit quilt"]);
+  L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Drag", "Pan, even over pieces"], ["0", "Fit quilt"]);
   $("keyList").innerHTML = L.map(([k, t]) => `<dt>${K(k)}</dt><dd>${t}</dd>`).join("");
   const lv = level(), st = $("status"); st.className = "hud " + (trash ? "trash" : lv);
   st.textContent = trash ? "Delete tool: click a set to remove it" : !hand ? (setOn() ? "Double-click a block to edit it, right-click to change that spot" : "Hand empty. Pick a shape or fabric, or press D") : { full: "Snapping to corners and edges", edge: "Edges only: slide along the line", none: "Snapping off" }[lv];
@@ -844,11 +844,14 @@ function fit() { // keep the quilt clear of the panels; narrow windows put it be
 }
 function setMods(e) { const s = mods.alt + "" + mods.ctrl + mods.shift; mods.alt = e.altKey; mods.ctrl = e.ctrlKey; mods.shift = e.shiftKey; if (s !== mods.alt + "" + mods.ctrl + mods.shift) { keys(); refresh(); } }
 const at = (x, y) => { const w = world(x, y); return doc.pieces.findLast((p) => contains(p, ...w)); };
-const pointer = () => (cv.style.cursor = hand || trash ? "crosshair" : hover ? (mods.ctrl ? "copy" : "grab") : "default");
+const pointer = () => (cv.style.cursor = drag?.moved ? "grabbing" : hand || trash ? "crosshair" : hover ? (mods.ctrl ? "copy" : "grab") : "default");
 function move(e) {
   setMods(e); mouse.x = e.clientX; mouse.y = e.clientY; mouse.in = true;
   if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap = null;
-  if (drag) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true; if (drag.pan && drag.moved) { cam.x -= (e.clientX - drag.x) / cam.z; cam.y -= (e.clientY - drag.y) / cam.z; } drag.x = e.clientX; drag.y = e.clientY; }
+  if (drag) { // press and drag pans over anything, even with a piece in hand; less than 6 px is still a click
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) drag.moved = true;
+    if (drag.moved) { cam.x -= (e.clientX - drag.x) / cam.z; cam.y -= (e.clientY - drag.y) / cam.z; drag.x = e.clientX; drag.y = e.clientY; }
+  }
   if (!hand) hover = at(e.clientX, e.clientY);
   pointer();
   refresh();
@@ -859,21 +862,21 @@ cv.addEventListener("pointerleave", () => { if (!drag) { mouse.in = false; hover
 cv.addEventListener("pointerdown", (e) => {
   document.activeElement?.blur(); move(e); const open = popped(); if (e.button !== 2) closePops();
   if (e.button === 2) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
-  drag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, pan: e.button === 1 || (!hand && !hover), left: e.button === 0, eat: open && !hand };
+  drag = { x: e.clientX, y: e.clientY, left: e.button === 0, eat: open && !hand };
 });
-cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; if (!d || !d.left || d.eat || (d.moved && d.pan)) return refresh(); const p = at(e.clientX, e.clientY), t = tap;
+cv.addEventListener("pointerup", (e) => { const d = drag; drag = null; pointer(); if (!d || !d.left || d.eat || d.moved) return refresh(); const p = at(e.clientX, e.clientY), t = tap;
   tap = null;
-  if (trash) { if (p && !d.moved) { removePieces(e.shiftKey ? [p] : groupOf(p)); hover = at(e.clientX, e.clientY); } return refresh(); }
-  if (p && !d.moved && e.ctrlKey && !e.altKey && !hand?.from) return duplicate(p, !e.shiftKey);
+  if (trash) { if (p) { removePieces(e.shiftKey ? [p] : groupOf(p)); hover = at(e.clientX, e.clientY); } return refresh(); }
+  if (p && e.ctrlKey && !e.altKey && !hand?.from) return duplicate(p, !e.shiftKey);
   if (t && e.timeStamp - t.time < 400 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 6) { // second click: take back what the first one did
     doc = JSON.parse(t.doc); undo = t.undo; redo = t.redo; hand = null; ({ sym, localPivot, parentG } = t); after();
     return openCut(doc.pieces.find((q) => q.id === t.id), !e.shiftKey);
   }
-  if (p && !d.moved && !hand?.from) tap = { time: e.timeStamp, x: e.clientX, y: e.clientY, id: p.id, doc: snapDoc(), undo: [...undo], redo: [...redo], sym, localPivot, parentG };
-  if (!hand && !p && !d.moved) { const q = cellAt(...world(e.clientX, e.clientY)), c = tapCell; tapCell = q && { key: q.key, time: e.timeStamp }; if (q && q.b !== PLAIN && c?.key === q.key && e.timeStamp - c.time < 400) { tapCell = null; return openBlock(q.b); } }
-  if (hand) place(); else if (p && !d.moved) pickUp(p, !e.shiftKey);
+  if (p && !hand?.from) tap = { time: e.timeStamp, x: e.clientX, y: e.clientY, id: p.id, doc: snapDoc(), undo: [...undo], redo: [...redo], sym, localPivot, parentG };
+  if (!hand && !p) { const q = cellAt(...world(e.clientX, e.clientY)), c = tapCell; tapCell = q && { key: q.key, time: e.timeStamp }; if (q && q.b !== PLAIN && c?.key === q.key && e.timeStamp - c.time < 400) { tapCell = null; return openBlock(q.b); } }
+  if (hand) place(); else if (p) pickUp(p, !e.shiftKey);
 });
-cv.addEventListener("pointercancel", () => (drag = null));
+cv.addEventListener("pointercancel", () => { drag = null; pointer(); });
 cv.addEventListener("contextmenu", (e) => { e.preventDefault(); if (hand?.from) return; const p = at(e.clientX, e.clientY); closePops(); if (p) { hand = null; menuWhole = !e.shiftKey; pieceMenu(p, e.clientX + 14, e.clientY - 20); panel(); } else { const q = cellAt(...world(e.clientX, e.clientY)); if (q) { hand = null; cellMenu(q.key, e.clientX + 14, e.clientY - 20); panel(); } } refresh(); });
 cv.addEventListener("wheel", (e) => { e.preventDefault(); const [x, y] = world(e.clientX, e.clientY); cam.z = Math.min(400, Math.max(2, cam.z * Math.exp(-e.deltaY * 0.0015))); cam.x = x - (e.clientX - innerWidth / 2) / cam.z; cam.y = y - (e.clientY - innerHeight / 2) / cam.z; refresh(); }, { passive: false });
 addEventListener("keydown", (e) => {
