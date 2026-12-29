@@ -169,3 +169,11 @@ test("pieces line up inside an outline, turned or not, and never outside it", ()
   const t = snap(args({ ...base, pieces: guides(87, 40, 90), rot: 180, x: 0.4, y: -40.2 })); near(t.x, 0); near(t.y, -40.5);
   const out = snap(args({ ...base, pieces: guides(87, 40), x: -46.6, y: 0 })); assert.equal(out.kind, "free");
 });
+import { FABRICS } from "../site/fabrics.js";
+import { readFileSync, readdirSync } from "node:fs";
+test("every listed fabric has its picture, and works offline", () => {
+  const dir = new URL("../site/", import.meta.url), ids = FABRICS.map((f) => f.id).sort(); assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(readdirSync(new URL("fabrics", dir)).map((f) => f.replace(".jpg", "")).sort(), ids);
+  assert.deepEqual(JSON.parse(/FABRICS = (\[.*?\])/.exec(readFileSync(new URL("service-worker.js", dir), "utf8"))[1]).sort(), ids);
+  for (const f of FABRICS) assert.ok(f.inches > 0 && f.name && f.group && (!f.tile || f.tile.every((n) => n > 0 && n <= 1)), f.id);
+});
