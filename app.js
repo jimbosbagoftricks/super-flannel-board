@@ -2,7 +2,7 @@ import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, sha
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.13.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.14.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -149,7 +149,7 @@ function repeatBlocks() { if (hand?.from) cancelHand(); if (doc.set) return patc
 function buildFrom(list) {
   if (askName(() => buildFrom(doc.pieces.filter((p) => list.some((q) => q.id === p.id))))) return;
   const [w, h] = rectSize(list[0].shape), ids = list.map((p) => p.id); let id;
-  commit(() => { id = addBlock({ bg: list[0].fabric }, { w, h }); doc.block = { w, h }; for (const p of doc.pieces) if (ids.includes(p.id)) { const q = doc.groups[p.g]; Object.assign(p, { block: id, flip: twin(q, p.slot), fabric: HOLD }); } });
+  commit(() => { const f = list[0].fabric; id = addBlock({ bg: f, ...(f[0] !== "#" && { bgWidth: bigWidth(f) }) }, { w, h }); doc.block = { w, h }; for (const p of doc.pieces) if (ids.includes(p.id)) { const q = doc.groups[p.g]; Object.assign(p, { block: id, flip: twin(q, p.slot), fabric: HOLD }); } });
   setTab("blocks"); openBlock(id); toast(`${blockOf(id).name}: piece it here, then go back to the quilt`);
 }
 function sizeBlock(id, w, h) { // every placed copy follows
@@ -282,7 +282,7 @@ function drawPiece(c, p, alpha = 1) {
   if (p.fabric[0] === "#") { c.fillStyle = p.fabric; c.fill(); }
   else {
     const im = images[p.fabric]; c.fillStyle = "#777"; if (isRect(p.shape) && im.naturalWidth) {
-      c.translate(p.x, p.y); c.rotate(((p.rot - 90) * Math.PI) / 180); c.fillStyle = tiled(c, p.fabric, doc.widths[p.fabric] || leastWidth(p.fabric)); c.fill(shapePath(p));
+      c.translate(p.x, p.y); c.rotate(((p.rot - 90) * Math.PI) / 180); c.fillStyle = tiled(c, p.fabric, bigWidth(p.fabric)); c.fill(shapePath(p));
     } else if (!im.complete || !im.naturalWidth) c.fill();
     else {
       c.clip(); c.translate(p.x, p.y); c.rotate((p.rot * Math.PI) / 180);
@@ -292,22 +292,25 @@ function drawPiece(c, p, alpha = 1) {
   }
   c.restore();
 }
-/** Repeating prints start as zoomed out as a 45° diamond's largest cutout, so one fabric matches everywhere. */
+/** Rectangles, sashing, borders and binding show prints at real size unless Photo shows says otherwise. */
+const bigWidth = (f) => doc.widths[f] || actual(f);
+/** Backgrounds start as zoomed out as a 45° diamond's largest cutout, so one fabric matches everywhere. */
 const leastWidth = (f) => cutOf({ shape: "d45", side: doc.side }, ...photo(f, LARGEST)).W, bgLeast = (s = doc) => leastWidth(s.bg), bgWidth = (s = doc) => s.bgWidth || bgLeast(s);
 /** A rectangle in its own upright frame, centred on 0,0. */
 const shapePath = (p) => { const [w, h] = rectSize(p.shape), q = new Path2D(); q.rect(-w / 2, -h / 2, w, h); return q; };
 const tiles = new Map(); // 2 x 2 mirrored photos (hides the edges), drawn once per fabric and zoom level
 function tiled(c, id, width) {
   const im = images[id], [W, H] = photo(id, width), m = c.getTransform(), pw = Math.max(8, Math.min(im.naturalWidth, 1000, Math.round(W * Math.hypot(m.a, m.b)))), ph = Math.max(8, Math.round((pw * H) / W)), key = id + pw;
-  let t = tiles.get(key);
+  let t = tiles.get(key); const part = FABRICS.find((f) => f.id === id).tile;
+  if (!t && part) { t = document.createElement("canvas"); t.width = Math.round(pw * part[0]); t.height = Math.round(ph * part[1]); const q = t.getContext("2d"); q.imageSmoothingQuality = "high"; q.drawImage(im, 0, 0, t.width / part[0], t.height / part[1]); if (tiles.size > 24) tiles.delete(tiles.keys().next().value); tiles.set(key, t); }
   if (!t) {
     t = document.createElement("canvas"); t.width = pw * 2; t.height = ph * 2; const q = t.getContext("2d"); q.imageSmoothingQuality = "high";
     for (const i of [0, 1]) for (const j of [0, 1]) { q.setTransform(i ? -1 : 1, 0, 0, j ? -1 : 1, i * pw * 2, j * ph * 2); q.drawImage(im, 0, 0, pw, ph); }
-    if (tiles.size > 12) tiles.delete(tiles.keys().next().value); tiles.set(key, t);
+    if (tiles.size > 24) tiles.delete(tiles.keys().next().value); tiles.set(key, t);
   }
-  const p = c.createPattern(t, "repeat"); p.setTransform(new DOMMatrix().scale(W / pw, H / ph)); return p;
+  const p = c.createPattern(t, "repeat"); p.setTransform(part ? new DOMMatrix().scale((W * part[0]) / t.width, (H * part[1]) / t.height) : new DOMMatrix().scale(W / pw, H / ph)); return p;
 }
-const cloth = (c, f, width) => (f[0] === "#" ? f : images[f]?.naturalWidth ? tiled(c, f, width || doc.widths[f] || leastWidth(f)) : "#999");
+const cloth = (c, f, width) => (f[0] === "#" ? f : images[f]?.naturalWidth ? tiled(c, f, width || bigWidth(f)) : "#999");
 function drawBg(c, x, y, w, h, s = doc) { c.fillStyle = cloth(c, s.bg, s.bg[0] !== "#" && images[s.bg]?.naturalWidth ? bgWidth(s) : 0); c.fillRect(x, y, w, h); }
 const prints = new Map(); // finished pictures of blocks, redrawn only when a block or the zoom changes
 const lookOf = (b) => [b.w, b.h, sceneOf(b), b.pieces.filter((p) => p.block).map((p) => lookOf(blockOf(p.block)))];
@@ -395,7 +398,8 @@ function panel() {
   $("rectField").hidden = tab !== "blocks" || !!holding; if (document.activeElement !== $("rectW")) $("rectW").value = rect[0]; if (document.activeElement !== $("rectH")) $("rectH").value = rect[1];
   const used = {}; for (const p of doc.pieces) if (!p.block) used[p.fabric] = (used[p.fabric] || 0) + 1;
   const plains = [...new Set([...PLAINS.map((f) => f.id), ...Object.keys(used), current].filter((f) => f[0] === "#"))];
-  $("swatches").innerHTML = [...FABRICS.map((f) => f.id), ...plains].map((f) => swatch(f, f === current, used[f] ? `<em>${used[f]}</em>` : "")).join("");
+  const sw = (f) => swatch(f, f === current, used[f] ? `<em>${used[f]}</em>` : ""), top = $("parts").scrollTop;
+  $("swatches").innerHTML = [...new Set(FABRICS.map((f) => f.group))].map((n) => `<h3>${n}</h3>${FABRICS.filter((f) => f.group === n).map((f) => sw(f.id)).join("")}`).join("") + (plains.length ? `<h3>Plain</h3>${plains.map(sw).join("")}` : ""); $("parts").scrollTop = top;
   $("scaleField").hidden = current[0] === "#"; if (current[0] !== "#" && document.activeElement !== $("printWidth")) $("printWidth").value = doc.widths[current] ? +doc.widths[current].toFixed(1) : "";
   if (document.activeElement !== $("name")) $("name").value = doc.name;
   $("symN").textContent = sym.n;

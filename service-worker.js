@@ -1,6 +1,6 @@
 // CACHE_NAME is bumped by ./publish so open copies show "Update available".
-const CACHE_NAME = "super-flannel-board-0.13.0";
-const FABRICS = ["dragons-red", "dragons-cream", "dragon-oak", "scales", "leaves", "songlines", "waterholes", "ridges", "star-dreaming", "purple-paths"];
+const CACHE_NAME = "super-flannel-board-0.14.0";
+const FABRICS = ["dragon-oak","scales","dragons-cream","dragons-red","songlines","waterholes","ridges","star-dreaming","purple-paths","leaves"];
 const SHELL = ["./index.html", "./styles.css", "./app.js", "./geom.js", "./cutlist.js", "./blocks.js", "./fabrics.js", "./manifest.webmanifest", "./icons/icon.svg", "./icons/icon-192.png", "./icons/icon-512.png", ...FABRICS.map((f) => `./fabrics/${f}.jpg`)];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" }))))));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("super-flannel-board-") && k !== CACHE_NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
