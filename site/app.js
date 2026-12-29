@@ -4,7 +4,7 @@ import { asPiece, slice, pen, gridLines, lineCopies, readInches, pointCopy } fro
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.18.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.19.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -194,7 +194,7 @@ const twin = (q, slot) => q.mode === "mirror" && slot >= q.n;
 let tab = "paper", paper = "d45", drawn = null, holding = null; // holding: the block last picked, or null for plain rectangles
 const firstSym = (t) => ({ n: t === "paper" ? 8 : 1, mode: "radial", ...CENTER }); let tabSym = {}; // each tab keeps its own symmetry
 function setTab(t) {
-  if (t === tab) return; tabSym[tab] = sym; if (tab === "paper") paper = shape; if (isPoly(shape)) drawn = shape; tab = t; sym = tabSym[t] || firstSym(t); localPivot = !!(sym.cx || sym.cy); parentG = null; shape = t === "paper" ? paper : t === "blocks" ? rectId(...rect) : drawn || mine[0]?.id || paper;
+  if (t === tab) return; tabSym[tab] = sym; if (tab === "paper") paper = shape; if (isPoly(shape)) drawn = shape; tab = t; picking = false; sym = tabSym[t] || firstSym(t); localPivot = !!(sym.cx || sym.cy); parentG = null; shape = t === "paper" ? paper : t === "blocks" ? rectId(...rect) : drawn || mine[0]?.id || paper;
 }
 function chooseBlock(id) { if (!canPlace(id)) return toast("A block cannot go inside itself"); if (hand?.from) cancelHand(); setTab("blocks"); holding = id; takeBlock(id); panel(); }
 function takeBlock(id, extra) { const b = blockOf(id), rot = hand && isRect(hand.shape) ? hand.rot : 90; take(HOLD, { shape: rectId(b.w, b.h), side: 1, block: id, flip: false, rot, ...extra }); }
@@ -232,7 +232,7 @@ const level = () => (mods.alt ? (mods.ctrl ? "none" : "edge") : "full");
 function aim() {
   ghosts = []; land = null; if (!hand || !mouse.in) return;
   const [x, y] = world(mouse.x, mouse.y), L = setOn() && quiltLayout(), o = doc.outline, edges = L ? [{ shape: rectId(L.W, L.H), x: 0, y: 0, rot: 90, side: 1 }] : o.on ? guides(o.w, o.h, o.a || 0) : [];
-  const solve = () => snap({ shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: [...doc.pieces, ...edges], pivot: sym, step, level: level() });
+  const solve = () => snap({ shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: [...doc.pieces, ...edges], pivot: sym, step, level: level(), grid: gridNow() });
   land = solve();
   const pg = land.parent?.g ?? null;
   if (pg && pg !== parentG) { parentG = pg; if (match && !localPivot && !hand.from && !hand.keep && doc.groups[pg]) { sym = overrides.get(pg) || symOf(doc.groups[pg]); panel(); } }
@@ -249,6 +249,7 @@ function place() {
   undo.push(before); redo = [];
   doc.groups[id] = { ...symOf(sym), removed: [...(kept ? f.removed : []), ...ghosts.filter((q) => q.dup).map((q) => q.slot)] };
   for (const q of fresh) doc.pieces.push({ id: uid(), g: id, slot: q.slot, shape: q.shape, x: q.x, y: q.y, rot: q.rot, side: q.side, fabric: q.fabric, u: q.u, v: q.v, a: q.a, ...(q.block && { block: q.block, flip: q.flip }) });
+  if (isPoly(hand.shape)) usedFabric(hand.shape, hand.fabric);
   if (f) hand = null; else { hand.rot = land.rot; if (!hand.keep) { hand.u = Math.random(); hand.v = Math.random(); } }
   after();
 }
@@ -279,7 +280,7 @@ function removePieces(list) {
 function detach(list) { for (const p of list) { doc.groups[p.g].removed.push(p.slot); const id = uid(); doc.groups[id] = { n: 1, mode: "radial", ...CENTER, removed: [] }; p.g = id; p.slot = 0; } }
 
 /* ---------- drawing ---------- */
-let loaded = 0; const images = {}; for (const f of FABRICS) { const im = new Image(); im.onload = () => { loaded++; tiles.clear(); refresh(); }; // a print drawn before its photo finished loading is drawn again
+let loaded = 0; const images = {}; for (const f of FABRICS) { const im = new Image(); im.onload = () => { loaded++; tiles.clear(); refresh(); drawLook(); }; // a print drawn before its photo finished loading is drawn again
   im.src = `./fabrics/${f.id}.jpg`; images[f.id] = im; }
 const actual = (id) => FABRICS.find((f) => f.id === id).inches;
 // With no width chosen, a photo shrinks until each piece's outline only just
@@ -395,6 +396,7 @@ function draw() {
   else if (!hand && hover) { const list = mods.shift ? [hover] : groupOf(hover); if (trash) for (const p of list) { path(g, p); g.fillStyle = "rgba(255,40,30,.45)"; g.fill(); } glow(list); }
   if (setOn()) { const { w, h } = cell(), key = cellFor || (!hand && !hover && !trash && mouse.in ? cellAt(...world(mouse.x, mouse.y))?.key : null), q = key && quiltLayout().cells.find((c) => c.key === key);
     if (q) { g.save(); g.translate(q.x, q.y); g.rotate((q.rot * Math.PI) / 180); for (const [c, l] of [["rgba(0,0,0,.8)", 5], ["#f0b445", 2.5]]) { g.strokeStyle = c; g.lineWidth = l * px; g.strokeRect(-w / 2, -h / 2, w, h); } g.restore(); } }
+  if (tool || hand) drawGrid(px);
   if (tool) drawTool(px);
   for (const q of ghosts) { if (q.dup) continue; drawPiece(g, q, 0.82); if (q.bad) flag(q); else { path(g, q); g.lineWidth = 2 * px; g.strokeStyle = "#fff"; g.stroke(); } }
   if (land?.edge) { g.beginPath(); g.moveTo(...land.edge[0]); g.lineTo(...land.edge[1]); g.strokeStyle = "#3dffc0"; g.lineWidth = 4 * px; g.stroke(); }
@@ -408,20 +410,31 @@ function draw() {
 
 /* ---------- drawing and slicing ---------- */
 const MINE = "super-flannel-board-shapes", PENS = "super-flannel-board-drawing", LENGTHS = [0, 0.5, 1, 1.5, 2, 3, 4, 6];
-let mine = []; // My shapes, kept on this computer: [{ id, name }]
-try { mine = JSON.parse(localStorage.getItem(MINE)).filter((q) => isPoly(q.id) && shapeOf(q.id)).map((q) => ({ id: q.id, name: String(q.name || "Shape").slice(0, 40) })); } catch {}
-let pens = { grid: true, kind: "size", size: 1, across: 3, down: 10, len: "pick", pick: 0 };
-const okPens = (q) => ({ grid: q.grid !== false, kind: q.kind === "even" ? "even" : "size", size: Math.min(24, Math.max(0.25, +q.size || 1)), across: Math.min(60, Math.max(1, Math.round(+q.across) || 3)), down: Math.min(60, Math.max(1, Math.round(+q.down) || 10)), len: q.len === "type" ? "type" : "pick", pick: LENGTHS.includes(+q.pick) ? +q.pick : 0 });
+const isFab = (f) => FABRICS.some((x) => x.id === f) || /^#[0-9a-f]{6}$/i.test(f || "");
+let picking = false, boxNew = false; // picking: the fabric picker is open in the My shapes tab
+let mine = []; // My shapes, kept on this computer: [{ id, name, fabric }], fabric being the last one it was cut from
+try { mine = JSON.parse(localStorage.getItem(MINE)).filter((q) => isPoly(q.id) && shapeOf(q.id)).map((q) => ({ id: q.id, name: String(q.name || "Shape").slice(0, 40), ...(isFab(q.fabric) && { fabric: q.fabric }) })); } catch {}
+let pens = { on: { paper: false, blocks: false, shapes: true }, kind: "size", size: 1, across: 3, down: 10, len: "pick", pick: 0 };
+const okPens = (q) => ({ on: { paper: !!q.on?.paper, blocks: !!q.on?.blocks, shapes: q.on?.shapes !== false }, kind: q.kind === "even" ? "even" : "size", size: Math.min(24, Math.max(0.25, +q.size || 1)), across: Math.min(60, Math.max(1, Math.round(+q.across) || 3)), down: Math.min(60, Math.max(1, Math.round(+q.down) || 10)), len: q.len === "type" ? "type" : "pick", pick: LENGTHS.includes(+q.pick) ? +q.pick : 0 });
 try { pens = okPens({ ...pens, ...JSON.parse(localStorage.getItem(PENS)) }); } catch {}
 let tool = null, draft = [], nib = null, typed = "", edit = null; // edit: { id, base, held } while moving a shape's corners, which are in draft
 const keep = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { toast("Could not save that on this computer"); } };
 const saved = (id) => { if (!isPoly(id)) return null; const f = form(id), m = form(mirrored(id)); return mine.find((q) => [f, m].includes(form(q.id))); };
 const titleOf = (id) => saved(id)?.name || shapeOf(id).name;
-function keepShape(id) { let i = 1; while (mine.some((q) => q.name === "Shape " + i)) i++; mine.push({ id, name: "Shape " + i }); keep(MINE, mine); panel(); toast(`Shape ${i} is in My shapes`); }
+const lastFabric = (id) => saved(id)?.fabric || doc.pieces.find((p) => alike(p, { shape: id }))?.fabric;
+function usedFabric(id, f) { const q = saved(id); if (q && q.fabric !== f && isFab(f)) { q.fabric = f; keep(MINE, mine); } }
+/** The little window in My shapes: the chosen shape in its fabric, or just the fabric while drawing. */
+function drawLook() {
+  if (tab !== "shapes" || picking) return; const c = $("lookPic"), x = c.getContext("2d"), one = !tool && isPoly(shape), f = (one && hand?.shape === shape && hand.fabric) || current; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, 144, 144); x.translate(72, 72);
+  const p = one ? { shape, rot: 90, side: 1, u: hand?.u ?? 0.5, v: hand?.v ?? 0.5, a: hand?.a ?? 90 } : { shape: "rect:4x4", rot: 90, side: 1 }, b = shapeOf(p.shape).box, k = 136 / Math.max(b.w, b.h); x.scale(k, k); x.lineJoin = "round";
+  const q = { ...p, x: b.y + b.h / 2, y: -(b.x + b.w / 2), fabric: f }; drawPiece(x, q); path(x, q); x.lineWidth = 2 / k; x.strokeStyle = "rgba(243,236,221,.7)"; x.stroke();
+  $("lookName").textContent = fabName(f); $("lookFor").textContent = one ? titleOf(shape) : "Next shape you draw";
+}
+function keepShape(id) { let i = 1; while (mine.some((q) => q.name === "Shape " + i)) i++; mine.push({ id, name: "Shape " + i, fabric: lastFabric(id) || current }); keep(MINE, mine); panel(); toast(`Shape ${i} is in My shapes`); }
 function dropTool() { tool = null; draft = []; nib = null; typed = ""; edit = null; }
 function setTool(t, ready) {
   if (hand?.from) cancelHand(); const off = !t || t === tool; hand = null; hover = null; trash = false; closePops(); dropTool();
-  if (!off) { tool = t; setTab("shapes"); ready?.(); } pointer(); panel(); if (tool && $("keys").getBoundingClientRect().top < $("drawBox").getBoundingClientRect().bottom + 6) $("keys").classList.add("shut"); refresh();
+  if (!off) { tool = t; setTab("shapes"); ready?.(); } pointer(); panel(); refresh();
 }
 function setPen(patch) { pens = okPens({ ...pens, ...patch }); keep(PENS, pens); panel(); refresh(); }
 /** Undo one step of a drawing. Returns false when there is nothing to take back. */
@@ -432,7 +445,10 @@ function penBack() {
 const spinTurn = ([x, y]) => { const t = ((doc.outline.a || 0) * Math.PI) / 180; return [x * Math.cos(t) - y * Math.sin(t), x * Math.sin(t) + y * Math.cos(t)]; };
 const outlineCorners = () => { const { w, h } = doc.outline; return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(spinTurn); };
 const ring = (v) => v.map((a, i) => [a, v[(i + 1) % v.length]]);
-const gridNow = () => (pens.grid ? gridLines(pens, doc.outline.w, doc.outline.h) : null);
+/** The grid is for drawing, slicing and placing. Each tab remembers whether it is on. */
+const gridNow = () => (pens.on[tab] ? { ...gridLines(pens, doc.outline.w, doc.outline.h), turn: doc.outline.a || 0 } : null);
+function toggleGrid() { setPen({ on: { ...pens.on, [tab]: !pens.on[tab] } }); if (!tool && !hand) toast(pens.on[tab] ? "Grid on. It shows while you draw, slice or place" : "Grid off"); }
+function drawGrid(px) { const L = gridEdges(gridNow()); for (const [c, w] of [["rgba(255,255,255,.35)", 2], ["rgba(20,40,60,.55)", 0.8]]) { g.beginPath(); for (const [a, b] of L) { g.moveTo(...a); g.lineTo(...b); } g.strokeStyle = c; g.lineWidth = w * px; g.stroke(); } }
 const gridEdges = (q) => (q ? [...q.x.map((x) => [[x, -doc.outline.h / 2], [x, doc.outline.h / 2]]), ...q.y.map((y) => [[-doc.outline.w / 2, y], [doc.outline.w / 2, y]])].map((l) => l.map(spinTurn)) : []);
 const lineLength = () => (tool !== "draw" ? 0 : pens.len === "type" ? readInches(typed) : pens.pick);
 function findNib() {
@@ -456,7 +472,7 @@ function finishDraw() {
   const lead = simple(draft) && asPiece(draft); if (!lead) return toast(simple(draft) ? "That shape is too small" : "Closing here would cross a line");
   const all = copies({ ...lead, fabric: current, u: Math.random(), v: Math.random(), a: turn0(lead.shape) }, sym), fresh = all.filter((q) => !doc.pieces.some((p) => same(p, q))); if (!fresh.length) return toast("There is already a piece here");
   draft = []; typed = ""; addSets([{ sym: symOf(sym), removed: all.filter((q) => !fresh.includes(q)).map((q) => q.slot), pieces: fresh }]);
-  const poly = isPoly(lead.shape), inward = poly && !convex(polyOf(lead.shape)); if (poly) { drawn = shape = lead.shape; if (!saved(lead.shape)) keepShape(lead.shape); }
+  const poly = isPoly(lead.shape), inward = poly && !convex(polyOf(lead.shape)); if (poly) { drawn = shape = lead.shape; if (saved(lead.shape)) usedFabric(lead.shape, current); else keepShape(lead.shape); }
   if (inward) toast(`${titleOf(lead.shape)} has an inward corner, which is harder to sew`); else if (!poly) toast(`Placed as a ${rectSize(lead.shape).map(long).join(" × ")} in rectangle`); panel();
 }
 const addSets = (sets, gone = []) => commit(() => {
@@ -505,7 +521,6 @@ function toolKey(e) {
 }
 function drawTool(px) {
   const line = (pts, color, w, close) => { g.beginPath(); pts.forEach((p) => g.lineTo(...p)); if (close) g.closePath(); g.strokeStyle = color; g.lineWidth = w * px; g.stroke(); }, dot = ([x, y], r, fill) => { g.beginPath(); g.arc(x, y, r * px, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = "#0e1514"; g.lineWidth = 1.5 * px; g.stroke(); };
-  for (const l of gridEdges(gridNow())) { line(l, "rgba(255,255,255,.35)", 2); line(l, "rgba(20,40,60,.55)", 0.8); }
   findNib(); const tip = nib && [nib.x, nib.y];
   if (nib?.edge) line(nib.edge, "#3dffc0", 3);
   if (tool === "edit") {
@@ -530,9 +545,11 @@ const toolKeys = () => (tool === "edit" ? [["Click", edit.held < 0 ? "Pick up a 
   .concat([["G", "Grid"], ["C", "Angle snap"], ...(tool === "edit" ? [] : [["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"]]), ["Alt", "Edges only"], ["Ctrl Alt", "No snapping"], ...(tool === "edit" ? [] : [["Esc", draft.length ? "Drop this line" : "Put the tool away"]])]);
 const toolStatus = () => (tool === "edit" ? "Move the corners, then press Enter. Every copy changes" : tool === "slice" ? (draft.length ? "Click where the cut ends" : "Slice: click where the cut starts") : !draft.length ? "Draw: click the first corner" : draft.length < 3 ? "Click the next corner" : "Click the first corner again to close the shape");
 function drawMine(made) {
-  $("mine").innerHTML = `<div class="row"><button data-pen="draw" class="${tool === "draw" ? "on" : ""}"><kbd>P</kbd> Draw</button><button data-pen="slice" class="${tool === "slice" ? "on" : ""}"><kbd>S</kbd> Slice</button></div>${mine.length ? `<div class="thumbs">${mine.map((q, i) => { const n = (made[q.id] || 0) + (mirrored(q.id) === q.id ? 0 : made[mirrored(q.id)] || 0), name = esc(q.name); return `<div class="thumb ${shape === q.id && !tool ? "on" : ""}"><button data-shape="${q.id}" title="Place ${name}" aria-label="Place ${name}">${shapeIcon(q.id)}${n ? `<em>${n}</em>` : ""}</button><button class="edit" data-mine="${i}" title="Change ${name}" aria-label="Change ${name}">✎</button><span>${name}</span></div>`; }).join("")}</div>` : `<p>Shapes you draw are kept here, for every quilt on this computer.</p>`}`;
-  const box = $("drawBox"); box.hidden = !tool; if (!tool) return; const editing = tool === "edit";
-  $("drawTitle").textContent = editing ? `Edit ${titleOf(edit?.id || shape)}` : tool === "slice" ? "Slice" : "Draw"; $("gridVal").textContent = pens.grid ? "On" : "Off"; $("gridKind").value = pens.kind; $("gridBySize").hidden = pens.kind !== "size"; $("gridByCount").hidden = pens.kind !== "even";
+  const count = (id) => (made[id] || 0) + (mirrored(id) === id ? 0 : made[mirrored(id)] || 0), seen = new Set(), loose = []; // shapes on the board, from slicing or another computer, that are not saved
+  for (const id of Object.keys(made)) if (isPoly(id) && !saved(id) && !seen.has(form(id))) { seen.add(form(id)); seen.add(form(mirrored(id))); loose.push(id); }
+  $("mine").innerHTML = `<div class="row"><button data-pen="draw" class="${tool === "draw" ? "on" : ""}"><kbd>P</kbd> Draw</button><button data-pen="slice" class="${tool === "slice" ? "on" : ""}"><kbd>S</kbd> Slice</button></div>${mine.length ? `<div class="thumbs">${mine.map((q, i) => { const n = count(q.id), name = esc(q.name); return `<div class="thumb ${shape === q.id && !tool ? "on" : ""}"><button data-shape="${q.id}" title="Place ${name}" aria-label="Place ${name}">${shapeIcon(q.id)}${n ? `<em>${n}</em>` : ""}</button><button class="edit" data-mine="${i}" title="Change ${name}" aria-label="Change ${name}">✎</button><span>${name}</span></div>`; }).join("")}</div>` : `<p>Shapes you draw are kept here, for every quilt on this computer.</p>`}${loose.length ? `<h3>In this ${doc.open ? "block" : "quilt"}</h3><div class="thumbs">${loose.map((id) => `<div class="thumb ${shape === id && !tool ? "on" : ""}"><button data-shape="${id}" title="Place this shape" aria-label="Place this shape">${shapeIcon(id)}<em>${count(id)}</em></button><button class="edit" data-keep="${id}" title="Save to My shapes" aria-label="Save to My shapes">+</button></div>`).join("")}</div>` : ""}`;
+  $("gridVal").textContent = pens.on[tab] ? "On" : "Off"; const box = $("drawBox"), was = box.hidden; box.hidden = !tool && !(hand && pens.on[tab]); boxNew = was && !box.hidden; if (box.hidden) return; const editing = tool === "edit";
+  $("drawTitle").textContent = editing ? `Edit ${titleOf(edit?.id || shape)}` : !tool ? "Grid" : tool === "slice" ? "Slice" : "Draw"; $("drawShut").title = tool ? "Put the tool away" : "Turn the grid off"; const grid = pens.on[tab]; $("gridOff").hidden = grid; $("gridKind").parentElement.hidden = !grid; $("gridKind").value = pens.kind; $("gridBySize").hidden = !grid || pens.kind !== "size"; $("gridByCount").hidden = !grid || pens.kind !== "even";
   for (const [id, k] of [["gridSize", "size"], ["gridAcross", "across"], ["gridDown", "down"]]) if (document.activeElement !== $(id)) $(id).value = pens[k];
   $("lenBox").hidden = tool !== "draw"; $("lenKind").value = pens.len; $("lenPicks").hidden = pens.len !== "pick"; $("lenField").hidden = pens.len !== "type"; if (document.activeElement !== $("lenType")) $("lenType").value = typed;
   $("lenPicks").innerHTML = LENGTHS.map((n) => `<button data-len="${n}" class="${n === pens.pick ? "on" : ""}">${n ? frac(n) : "Any"}</button>`).join(""); $("editRow").hidden = !editing;
@@ -545,7 +562,7 @@ $("shapePop").addEventListener("click", (e) => {
   const b = e.target.closest("[data-s]"), i = +$("shapePop").dataset.i, q = mine[i]; if (!b || !q) return; closePops();
   if (b.dataset.s === "edit") return startEdit(q.id, doc.pieces.find((p) => p.shape === q.id)); if (hand && hand.shape === q.id) hand = null; mine.splice(i, 1); keep(MINE, mine); if (shape === q.id) { drawn = null; shape = mine[0]?.id || paper; } panel(); refresh(); toast(`${q.name} removed from My shapes. Pieces already cut from it stay`);
 });
-$("gridBtn").onclick = () => setPen({ grid: !pens.grid }); $("drawShut").onclick = () => setTool(null); $("editDone").onclick = () => finishEdit(); $("editCancel").onclick = () => setTool(null);
+$("gridBtn").onclick = toggleGrid; $("drawShut").onclick = () => (tool ? setTool(null) : toggleGrid()); $("editDone").onclick = () => finishEdit(); $("editCancel").onclick = () => setTool(null);
 for (const [id, k] of [["gridKind", "kind"], ["gridSize", "size"], ["gridAcross", "across"], ["gridDown", "down"], ["lenKind", "len"]]) $(id).addEventListener("change", (e) => { typed = ""; const v = e.target.value; e.target.blur(); setPen({ [k]: v }); });
 $("lenType").addEventListener("input", (e) => { typed = e.target.value; refresh(); }); $("lenPicks").addEventListener("click", (e) => { const b = e.target.closest("[data-len]"); if (b) setPen({ pick: +b.dataset.len }); });
 
@@ -565,7 +582,7 @@ function panel() {
   $("shapes").innerHTML = Object.entries(SHAPES).map(([id, q]) => shapeBtn(id, id, q.name, id === shape)).join("");
   $("built").innerHTML = `<div class="thumb ${isRect(shape) && !holding ? "on" : ""}">${shapeBtn("rect", rectId(...rect), "Rectangle, any size", false)}<span>Rectangle</span></div>${doc.blocks.map((b) => { const n = doc.pieces.filter((p) => p.block === b.id).length, name = esc(b.name); return `<div class="thumb ${holding === b.id ? "on" : ""}"><button data-block="${b.id}" title="Place ${name}, ${b.w} × ${b.h} in" ${canPlace(b.id) ? "" : "disabled"}><canvas width="112" height="112"></canvas>${n ? `<em>${n}</em>` : ""}</button>${b.id === doc.open ? "" : `<button class="edit" data-open="${b.id}" title="Edit ${name}" aria-label="Edit ${name}">✎</button>`}<span>${name}</span></div>`; }).join("")}<div class="thumb"><button data-b="new" title="New block"><i>+</i></button><span>New block</span></div>`;
   for (const q of $("built").querySelectorAll("[data-block]")) { const b = blockOf(q.dataset.block), k = 112 / Math.max(b.w, b.h); q.firstChild.getContext("2d").drawImage(blockPicture(b, k), (112 - b.w * k) / 2, (112 - b.h * k) / 2, b.w * k, b.h * k); }
-  drawMine(made); $("mine").hidden = tab !== "shapes"; $("shapes").hidden = tab !== "paper"; $("built").hidden = tab !== "blocks"; for (const b of $("tabs").children) { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); }
+  drawMine(made); const shapesOnly = tab === "shapes" && !picking; $("mine").hidden = !shapesOnly; $("look").hidden = !shapesOnly; $("pickBack").hidden = !picking; for (const id of ["fabTitle", "swatches", "plainField"]) $(id).hidden = shapesOnly; $("shapes").hidden = tab !== "paper"; $("built").hidden = tab !== "blocks"; for (const b of $("tabs").children) { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); }
   const heldBlock = tab === "blocks" && holding && blockOf(holding);
   $("shapeName").textContent = heldBlock ? `${heldBlock.name}, ${+heldBlock.w.toFixed(2)} × ${+heldBlock.h.toFixed(2)} in` : isRect(shape) ? "Rectangle" : tab === "shapes" && !isPoly(shape) ? "My shapes" : titleOf(shape);
   $("rectField").hidden = tab !== "blocks" || !!holding; if (document.activeElement !== $("rectW")) $("rectW").value = rect[0]; if (document.activeElement !== $("rectH")) $("rectH").value = rect[1];
@@ -573,7 +590,7 @@ function panel() {
   const plains = [...new Set([...PLAINS.map((f) => f.id), ...Object.keys(used), current].filter((f) => f[0] === "#"))];
   const sw = (f) => swatch(f, f === current, used[f] ? `<em>${used[f]}</em>` : ""), top = $("parts").scrollTop;
   $("swatches").innerHTML = [...new Set(FABRICS.map((f) => f.group))].map((n) => `<h3>${n}</h3>${FABRICS.filter((f) => f.group === n).map((f) => sw(f.id)).join("")}`).join("") + (plains.length ? `<h3>Plain</h3>${plains.map(sw).join("")}` : ""); $("parts").scrollTop = top;
-  $("scaleField").hidden = current[0] === "#"; if (current[0] !== "#" && document.activeElement !== $("printWidth")) $("printWidth").value = doc.widths[current] ? +doc.widths[current].toFixed(1) : "";
+  $("scaleField").hidden = current[0] === "#" || shapesOnly; drawLook(); if (current[0] !== "#" && document.activeElement !== $("printWidth")) $("printWidth").value = doc.widths[current] ? +doc.widths[current].toFixed(1) : "";
   if (document.activeElement !== $("name")) $("name").value = doc.name;
   $("symN").textContent = sym.n;
   let s = ""; const pt = verts({ x: 0, y: -23, rot: 90, side: 23 }).map((v) => v.map((q) => q.toFixed(1)).join()).join(" ");
@@ -588,6 +605,7 @@ function panel() {
   $("outlineVal").textContent = doc.outline.on ? "On" : "Off";
   for (const [i, k] of [["outW", "w"], ["outH", "h"], ["outA", "a"]]) if (document.activeElement !== $(i)) $(i).value = +(doc.outline[k] || 0).toFixed(2);
   $("bgChip").style = chip(doc.bg); $("count").textContent = allCount(); savedLine(); warn(); keys();
+  if (boxNew && $("keys").getBoundingClientRect().top < $("drawBox").getBoundingClientRect().bottom + 6) $("keys").classList.add("shut"); boxNew = false;
 }
 function keys() {
   const K = (s) => s.split(" ").map((k) => `<kbd class="${(k === "Alt" && mods.alt) || (k === "Ctrl" && mods.ctrl) || (k === "Shift" && mods.shift) ? "on" : ""}">${k}</kbd>`).join(" ");
@@ -596,7 +614,7 @@ function keys() {
     : trash
     ? [["Click", "Delete the set"], ["Shift Click", "Delete one piece"], ["Ctrl Z", "Undo"], ["T", "Put the delete tool away"]]
     : hand
-    ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
+    ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["G", "Grid"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
     : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["P", "Draw a shape"], ["S", "Slice pieces"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
   L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Drag", "Pan, even over pieces"], ["0", "Fit quilt"]);
   $("keyList").innerHTML = L.map(([k, t]) => `<dt>${K(k)}</dt><dd>${t}</dd>`).join("");
@@ -736,10 +754,11 @@ $("cellPop").addEventListener("click", (e) => {
 });
 $("cellPop").addEventListener("change", (e) => { const key = cellFor; if (key && e.target.id === "cellBlock") { patchCell(key, { b: e.target.value }); cellAgain(key); } });
 
-function choose(f) { current = f; if (tool) { panel(); return refresh(); } holding = null; if (hand && !hand.from && !hand.block) hand.fabric = f; else take(f); panel(); refresh(); }
-function chooseShape(id) { if (hand?.from) cancelHand(); setTab(id === "rect" ? "blocks" : tabOf(id)); holding = null; shape = id === "rect" ? rectId(...rect) : id; if (hand && !hand.block) { hand.shape = shape; hand.side = sideOf(shape); hand.a = turn0(shape); } else take(current); panel(); refresh(); }
+function choose(f) { current = f; picking = false; if (tool || (tab === "shapes" && !isPoly(shape))) { panel(); return refresh(); } holding = null; if (tab === "shapes" && !hand?.from) usedFabric(shape, f); if (hand && !hand.from && !hand.block) hand.fabric = f; else take(f); panel(); refresh(); }
+function chooseShape(id) { if (hand?.from) cancelHand(); setTab(id === "rect" ? "blocks" : tabOf(id)); holding = null; if (isPoly(id)) { current = lastFabric(id) || current; if (hand) hand.fabric = current; } shape = id === "rect" ? rectId(...rect) : id; if (hand && !hand.block) { hand.shape = shape; hand.side = sideOf(shape); hand.a = turn0(shape); } else take(current); panel(); refresh(); }
 $("parts").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return; const { shape: s, block, open, b: act, tab: t, mine: my, pen: mode } = b.dataset;
+  if (b.id === "pickBack") { picking = false; return panel(); } if (b.dataset.keep) return keepShape(b.dataset.keep);
   if (mode) return setTool(mode); if (my) return shapeMenu(+my, b);
   if (s) chooseShape(s); else if (block) chooseBlock(block); else if (open) openBlock(open); else if (act === "new") newBlock();
   else if (t && t !== tab) { unhand(); setTab(t); panel(); refresh(); }
@@ -747,6 +766,7 @@ $("parts").addEventListener("click", (e) => {
 for (const id of ["rectW", "rectH"]) $(id).addEventListener("change", (e) => {
   if (sizeRect(+$("rectW").value, +$("rectH").value)) chooseShape("rect"); else toast("Rectangles can be 0.5 to 120 inches"); [$("rectW").value, $("rectH").value] = rect; e.target.blur();
 });
+$("look").onclick = () => { picking = true; closePops(); panel(); $("parts").scrollTop = 0; $("swatches").querySelector(".on")?.scrollIntoView({ block: "nearest" }); };
 $("swatches").addEventListener("click", (e) => { const b = e.target.closest("[data-fab]"); if (b) choose(b.dataset.fab); });
 $("plain").addEventListener("change", (e) => choose(e.target.value));
 $("printWidth").addEventListener("change", (e) => { const v = +e.target.value; if (!v || (v >= 0.5 && v <= 60)) commit(() => rescale(current, v)); e.target.blur(); panel(); });
@@ -1054,7 +1074,8 @@ addEventListener("keydown", (e) => {
   if (!$("nameBox").hidden) { if (e.key === "Escape") closeName(); return; }
   if (!$("list").hidden) { if (e.key === "Escape") closeList(); return; }
   tap = null; if (cut) return cutKeys(e);
-  if (tool && toolKey(e)) return e.preventDefault();
+  if (tool && !(picking && e.key === "Escape") && toolKey(e)) return e.preventDefault();
+  if (e.key === "Escape" && picking && !e.target.matches?.("input")) { picking = false; return panel(); }
   if (e.key === "Escape") { document.activeElement?.blur(); if (popped()) { closePops(); return refresh(); } if (trash) return toggleTrash(false); if (hand) { cancelHand(); panel(); } return; }
   if (e.target.matches?.("input,select")) return;
   const k = e.key.toLowerCase();
@@ -1066,7 +1087,7 @@ addEventListener("keydown", (e) => {
   else if (c === "KeyV") { const ids = [...Object.keys(SHAPES), "rect"]; chooseShape(ids[mod(ids.indexOf(isRect(shape) ? "rect" : shape) + (e.shiftKey ? -1 : 1), ids.length)]); }
   else if (c === "KeyC") turnStep(e.shiftKey ? -1 : 1);
   else if (c === "KeyR") flipMode(); else if (c === "KeyF") togglePivot(); else if (c === "KeyM") flipMatch();
-  else if (c === "KeyP") setTool("draw"); else if (c === "KeyS") setTool("slice"); else if (c === "KeyG") setPen({ grid: !pens.grid });
+  else if (c === "KeyP") setTool("draw"); else if (c === "KeyS") setTool("slice"); else if (c === "KeyG") toggleGrid();
   else if (c === "KeyT") toggleTrash(); else if (c === "KeyB") toggleBlocks(); else if (c === "KeyO") outline(); else if (c === "KeyH") $("keys").classList.toggle("shut");
   else if (c === "KeyD") { if (tab === "blocks" && holding && canPlace(holding)) takeBlock(holding); else if (tab === "shapes" && !isPoly(shape)) return toast("Draw a shape first: press P"); else take(current); panel(); } else if (c === "Digit0") fit();
   else if (k === "delete" || k === "backspace") {

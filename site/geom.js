@@ -134,7 +134,7 @@ export function contains(p, x, y) {
  * the angle step, so the rotation keys always stay in charge.
  * A piece with `guide` (a direction) is an edge to line up with, not a thing to avoid.
  */
-export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level }) {
+export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level, grid }) {
   const me = shapeOf(shape), size = rectSize(shape) || (isPoly(shape) ? [me.box.w, me.box.h] : null), unit = size ? Math.max(isPoly(shape) ? 0.5 : 1, Math.min(4, Math.min(...size) / 3)) : side, // how far snapping reaches
     free = { shape, x, y, rot, side, kind: "free", parent: null };
   if (level === "none") return free;
@@ -175,6 +175,13 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
   }
   if (level === "full") {
     const W = verts({ shape, x: 0, y: 0, rot, side });
+    if (grid) { // a corner on a grid point, unless a neighbour's corner or edge end is closer
+      const c = cos(grid.turn || 0), s = sin(grid.turn || 0), pick = (l, n) => l.reduce((b, k) => (Math.abs(k - n) < Math.abs(b - n) ? k : b), Infinity);
+      for (const [vx, vy] of W) {
+        const px = x + vx, py = y + vy, gx = pick(grid.x, px * c + py * s), gy = pick(grid.y, -px * s + py * c), tx = gx * c - gy * s, ty = gx * s + gy * c, d = Math.hypot(tx - px, ty - py);
+        if (d < unit * 0.6) offer({ shape, x: tx - vx, y: ty - vy, rot: mod(rot, 360), side, kind: "grid", parent: null, point: [tx, ty] }, d + unit * 0.2);
+      }
+    }
     const tryPoint = (tx, ty, corners, reach, extra, parent) => {
       for (const i of corners) {
         const cx = tx - W[i][0], cy = ty - W[i][1], d = Math.hypot(cx - x, cy - y);

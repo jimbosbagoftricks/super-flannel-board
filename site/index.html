@@ -33,10 +33,12 @@
     <div id="built" hidden></div>
     <div id="mine" hidden></div>
     <div class="field" id="rectField">Width × height <span><input type="number" id="rectW" min="0.5" max="120" step="0.5" aria-label="Rectangle width in inches"> × <input type="number" id="rectH" min="0.5" max="120" step="0.5" aria-label="Rectangle height in inches"></span></div>
-    <h2>Fabrics</h2>
+    <button id="pickBack" hidden>‹ Back to shapes</button>
+    <h2 id="fabTitle">Fabrics</h2>
     <div id="swatches"></div>
   </div>
-  <label class="field">Plain color <input type="color" id="plain" value="#d8a13a"></label>
+  <button id="look" title="Choose another fabric" hidden><canvas id="lookPic" width="144" height="144"></canvas><span><small id="lookFor"></small><b id="lookName"></b><small>Change fabric</small></span></button>
+  <label class="field" id="plainField">Plain color <input type="color" id="plain" value="#d8a13a"></label>
   <label class="field" id="scaleField">Photo shows <span><input type="number" id="printWidth" min="0.5" max="60" step="0.5" placeholder="Auto"> in</span></label>
 </aside>
 
@@ -59,6 +61,7 @@
   <div class="field">Background <button id="bgBtn" aria-haspopup="true"><i id="bgChip"></i>Change</button></div>
   <div class="field quiltOnly">Binding <button id="bindBtn" aria-haspopup="true"><i id="bindChip"></i><span id="bindVal"></span></button></div>
   <div class="field">Pieces <b id="count">0</b></div>
+  <button id="gridBtn" title="Shows while you draw, slice or place"><kbd>G</kbd><span>Grid</span><b id="gridVal"></b></button>
   <button id="trashBtn"><kbd>T</kbd><span>Delete tool</span><b id="trashVal"></b></button>
   <button id="blocksBtn"><kbd>B</kbd><span>Repeat blocks</span><b id="blocksVal"></b></button>
   <button id="toolsBtn" aria-haspopup="true"><span id="toolsName"></span><b>…</b></button>
@@ -66,7 +69,7 @@
 </section>
 <section class="hud" id="drawBox" hidden>
   <h2><span id="drawTitle"></span> <button id="drawShut" aria-label="Put the tool away">×</button></h2>
-  <button id="gridBtn" class="wide"><kbd>G</kbd><span>Grid</span><b id="gridVal"></b></button>
+  <p id="gridOff">The grid is off. Press G to turn it on.</p>
   <label class="field">Lines <select id="gridKind"><option value="size">By size</option><option value="even">Divide evenly</option></select></label>
   <label class="field" id="gridBySize">Every <span><input type="number" id="gridSize" min="0.25" max="24" step="0.25"> in</span></label>
   <div class="field" id="gridByCount">Across × down <span><input type="number" id="gridAcross" min="1" max="60" aria-label="Spaces across"> × <input type="number" id="gridDown" min="1" max="60" aria-label="Spaces down"></span></div>
