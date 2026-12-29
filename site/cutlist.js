@@ -1,5 +1,6 @@
 // Cut list math, in inches. Pieces are laid along strips cut across the fabric.
 import { shapeOf, isRect, rectSize } from "./geom.js";
+import { isPoly, form, mirrored, hull } from "./poly.js";
 export const STOCK = { yard: { name: "Yardage, 42 in usable width", w: 42 }, fat: { name: "Fat quarters, 18 × 21 in", w: 21, h: 18 } };
 const EPS = 1e-6;
 export const up8 = (n) => Math.ceil(n * 8 - EPS) / 8;
@@ -41,25 +42,32 @@ export function strips(v, n, width, tallest = Infinity) {
  * even for that have no strips and are marked row.big. Rectangles need no paper.
  */
 export function cutList(pieces, seam, stock) {
-  const S = STOCK[stock], fabrics = new Map(), papers = new Map();
+  const S = STOCK[stock], fabrics = new Map(), papers = new Map(), templates = new Map(), known = new Map();
+  const base = (id) => { // the same drawn shape, turned or reflected, shares one template
+    if (!isPoly(id)) return [id, 0]; const f = form(id); if (known.has(f)) return known.get(f);
+    known.set(f, [id, 0]); const m = form(mirrored(id)); if (m !== f) known.set(m, [id, 1]); return known.get(f);
+  };
   for (const p of pieces) {
-    const key = `${p.shape}|${p.side}|${p.label || ""}|${p.raw ? 1 : ""}`; if (!isRect(p.shape)) papers.set(key, (papers.get(key) || 0) + 1);
-    if (!fabrics.has(p.fabric)) fabrics.set(p.fabric, new Map()); const f = fabrics.get(p.fabric); f.set(key, (f.get(key) || 0) + 1);
+    const [shape, back] = base(p.shape), key = `${shape}|${p.side}|${p.label || ""}|${p.raw ? 1 : ""}`; if (!isRect(shape) && !isPoly(shape)) papers.set(key, (papers.get(key) || 0) + 1);
+    if (isPoly(shape)) { const t = templates.get(shape) || { shape, n: 0, back: 0 }; t.n++; t.back += back; templates.set(shape, t); }
+    if (!fabrics.has(p.fabric)) fabrics.set(p.fabric, new Map()); const f = fabrics.get(p.fabric), o = f.get(key) || { n: 0, back: 0 }; o.n++; o.back += back; f.set(key, o);
   }
   const split = (key, n) => { const [shape, side, label, raw] = key.split("|"); return { shape, side: +side, n, ...(label && { label }), ...(raw && { raw: true }) }; };
-  const row = ([k, n]) => {
-    const q = split(k, n), edge = q.raw ? 0 : seam, v = grow(shapeOf(q.shape).v.map(([x, y]) => [x * q.side, y * q.side]), edge);
+  const row = ([k, { n, back }]) => {
+    const q = split(k, n), edge = q.raw ? 0 : seam, full = grow(shapeOf(q.shape).v.map(([x, y]) => [x * q.side, y * q.side]), edge), v = isPoly(q.shape) ? hull(full) : full; if (back) q.back = back;
+    const sided = (f) => { if (!f || !back) return f; const count = Math.ceil((n - back) / f.per) + Math.ceil(back / f.per); return { ...f, count, used: count * f.height }; }; // reversed pieces get strips of their own
     if (isRect(q.shape)) q.cut = rectSize(q.shape).map((d) => up8(d + 2 * edge));
-    const fit = strips(v, n, S.w, S.h);
+    const fit = sided(strips(v, n, S.w, S.h));
     if (q.cut && Math.min(...q.cut) <= 13 && Math.max(...q.cut) > S.w) {
       const height = Math.min(...q.cut), count = Math.ceil((n * Math.max(...q.cut)) / (S.w - 2 * seam) - EPS);
       if (!fit || count * height < fit.used) return { ...q, join: true, height, count, used: count * height, yard: !S.h };
     }
     if (fit) return { ...q, ...fit, yard: !S.h };
-    const long = S.h && strips(v, n, STOCK.yard.w); return long ? { ...q, ...long, yard: true } : { ...q, big: true };
+    const long = S.h && sided(strips(v, n, STOCK.yard.w)); return long ? { ...q, ...long, yard: true } : { ...q, big: true };
   };
   return {
     papers: [...papers].map(([k, n]) => split(k, n)),
+    templates: [...templates.values()].map((t) => { const v = grow(shapeOf(t.shape).v, seam), size = (k) => up8(Math.max(...v.map((p) => p[k])) - Math.min(...v.map((p) => p[k]))); return { ...t, cut: v, w: size(1), h: size(0) }; }),
     fabrics: [...fabrics].map(([fabric, m]) => {
       const rows = [...m].map(row), tall = (yard) => rows.filter((r) => !r.big && r.yard === yard).flatMap((r) => Array(r.count).fill(r.height));
       return { fabric, n: rows.reduce((a, r) => a + r.n, 0), rows, ...amount(tall(true), STOCK.yard), ...(S.h ? amount(tall(false), S) : {}) };
