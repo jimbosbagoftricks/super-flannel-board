@@ -1,10 +1,10 @@
-import { verts, copies, ops, overlaps, contains, same, snap, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter, isPoly, sized } from "./geom.js";
+import { verts, copies, ops, overlaps, contains, same, snap, snapGroup, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter, isPoly, sized } from "./geom.js";
 import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, meet } from "./poly.js";
 import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.23.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.24.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -269,7 +269,7 @@ const level = () => (mods.alt ? (mods.ctrl ? "none" : "edge") : "full");
 function aim() {
   ghosts = []; land = null; if (!hand || !mouse.in) return;
   const [x, y] = world(mouse.x, mouse.y), L = setOn() && quiltLayout(), o = doc.outline, edges = L ? [{ shape: rectId(L.W, L.H), x: 0, y: 0, rot: 90, side: 1 }] : o.on ? guides(o.w, o.h, o.a || 0) : [];
-  const solve = () => snap({ shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: [...doc.pieces, ...edges], pivot: sym, step, level: level(), grid: snapGrid() });
+  const solve = () => (hand.crew ? snapGroup : snap)({ ...(hand.crew && { list: hand.crew.list, lead: hand.crew.lead }), shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: [...doc.pieces, ...edges], pivot: sym, step, level: level(), grid: snapGrid() });
   land = solve();
   const pg = land.parent?.g ?? null;
   if (pg && pg !== parentG) { parentG = pg; if (match && !localPivot && !hand.from && !hand.keep && doc.groups[pg]) { sym = overrides.get(pg) || symOf(doc.groups[pg]); panel(); } }

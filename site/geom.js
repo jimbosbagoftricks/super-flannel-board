@@ -127,6 +127,12 @@ export function contains(p, x, y) {
   return V.every(([ax, ay], i) => { const [bx, by] = V[(i + 1) % V.length]; return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= -1e-9; });
 }
 
+/** How far snapping reaches: like a paper piece with the same edges, further for big pieces. */
+function reachOf(shape, side) {
+  const me = shapeOf(shape), size = rectSize(shape) || (isPoly(shape) ? [me.box.w, me.box.h] : null); if (!size) return side;
+  const edge = me.v.reduce((s, [x, y], i) => { const [a, b] = me.v[(i + 1) % me.v.length]; return s + Math.hypot(a - x, b - y); }, 0) / me.v.length;
+  return Math.max(0.5, Math.min(2, edge), Math.min(4, Math.min(...size) / 3));
+}
 /**
  * Where a held piece lands.
  * level "full": edges flush and corners matched. "edge": flush, free to slide.
@@ -134,15 +140,15 @@ export function contains(p, x, y) {
  * the angle step, so the rotation keys always stay in charge.
  * A piece with `guide` (a direction) is an edge to line up with, not a thing to avoid.
  */
-export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level, grid }) {
-  const me = shapeOf(shape), size = rectSize(shape) || (isPoly(shape) ? [me.box.w, me.box.h] : null), edge = me.v.reduce((s, [x, y], i) => { const [a, b] = me.v[(i + 1) % me.v.length]; return s + Math.hypot(a - x, b - y); }, 0) / me.v.length,
-    unit = size ? Math.max(0.5, Math.min(2, edge), Math.min(4, Math.min(...size) / 3)) : side, // how far snapping reaches: like a paper piece with the same edges, further for big pieces
+export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level, grid, all }) {
+  const me = shapeOf(shape), size = sized(shape), unit = reachOf(shape, side),
     free = { shape, x, y, rot, side, kind: "free", parent: null };
   if (level === "none") return free;
   const near = pieces.filter((q) => Math.hypot(q.x - x, q.y - y) < radius(q) + me.r * side + unit);
   const tol = step ? Math.min(22.5, step / 2) + 1e-6 : 4;
   let best = null;
   const offer = (c, cost) => {
+    if (all) return all.push({ ...c, cost }); // a group weighs every offer itself
     if (near.some((q) => !q.guide && overlaps(c, q))) cost += unit * 0.4;
     if (!best || cost < best.cost - 1e-6) best = { ...c, cost };
   };
@@ -196,6 +202,55 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
     for (const q of near) if (!q.guide) for (const [vx, vy] of verts(q)) tryPoint(vx, vy, me.v.map((_, i) => i), unit * 0.3, unit * 0.25, q);
   }
   return best || free;
+}
+
+/** How much edge a piece placed as V shares, flush, with piece q. */
+function shared(V, q) {
+  const W = verts(q); let sum = 0;
+  for (let i = 0; i < W.length; i++) {
+    const [ax, ay] = W[i], [bx, by] = W[(i + 1) % W.length], l = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / l, uy = (by - ay) / l;
+    if (q.guide && uy * q.guide[0] - ux * q.guide[1] < 0.99) continue;
+    for (let j = 0; j < V.length; j++) {
+      const p = V[j], r = V[(j + 1) % V.length], off = (k) => Math.abs((k[0] - ax) * uy - (k[1] - ay) * ux), along = (k) => (k[0] - ax) * ux + (k[1] - ay) * uy;
+      if (off(p) < 0.01 && off(r) < 0.01 && along(p) > along(r)) sum += Math.max(0, Math.min(l, along(p)) - Math.max(0, along(r)));
+    }
+  }
+  return sum;
+}
+const rims = new WeakMap(); // the pieces of a group with some edge no other piece of it covers
+function rim(list) {
+  if (!rims.has(list)) rims.set(list, list.filter((p) => { const V = verts(p), around = V.reduce((n, a, i) => { const b = V[(i + 1) % V.length]; return n + Math.hypot(a[0] - b[0], a[1] - b[1]); }, 0); return list.reduce((n, q) => (q !== p && Math.hypot(q.x - p.x, q.y - p.y) < radius(p) + radius(q) + 0.01 ? n + shared(V, q) : n), 0) < around - 0.05; }));
+  return rims.get(list);
+}
+/**
+ * Where a held group lands. `list` holds its pieces as they were, x, y, rot is where the
+ * cursor has `lead`. Any outer piece of the group may find the fit, and the whole group moves
+ * with it: positions that overlap nothing win, then those where the most edge meets. A group
+ * is never turned to fit, and lines up with the quilt's outline only from inside or outside it.
+ */
+export function snapGroup({ list, lead, x, y, rot, pieces, ...o }) {
+  const free = { shape: lead.shape, x, y, rot, side: lead.side, kind: "free", parent: null }; if (o.level === "none") return free;
+  const t = ((rot - lead.rot) * Math.PI) / 180, cs = Math.cos(t), sn = Math.sin(t), unit = reachOf(lead.shape, lead.side), outer = new Set(rim(list));
+  const crew = list.map((m) => ({ shape: m.shape, side: m.side, x: x + cs * (m.x - lead.x) - sn * (m.y - lead.y), y: y + sn * (m.x - lead.x) + cs * (m.y - lead.y), rot: mod(m.rot + rot - lead.rot, 360), r: radius(m), outer: outer.has(m) }));
+  const wide = Math.max(...crew.map((m) => Math.hypot(m.x - x, m.y - y) + m.r)) + unit * 2, near = pieces.filter((q) => Math.hypot(q.x - x, q.y - y) < wide + radius(q)), spots = new Map();
+  for (const m of crew) if (m.outer) {
+    const all = []; snap({ ...o, pieces: near, shape: m.shape, side: m.side, x: m.x, y: m.y, rot: m.rot, all });
+    for (const c of all) {
+      if (Math.abs(adiff(c.rot, m.rot, 360)) > 0.01) continue; const dx = c.x - m.x, dy = c.y - m.y, key = Math.round(dx * 50) + "," + Math.round(dy * 50), was = spots.get(key);
+      if (!was || c.cost < was.cost) spots.set(key, { ...free, x: x + dx, y: y + dy, dx, dy, kind: c.kind, parent: c.parent, edge: c.edge, point: c.point, cost: c.cost });
+    }
+  }
+  const tries = [...spots.values()].sort((a, b) => a.cost - b.cost).slice(0, 40), pairs = []; // only pieces this close can touch wherever it lands
+  for (const m of crew) for (const q of near) if (Math.hypot(q.x - m.x, q.y - m.y) < m.r + radius(q) + unit * 2) pairs.push([m, q]);
+  let best = null;
+  for (const c of tries) {
+    const at = new Map(), placed = (m) => { let p = at.get(m); if (!p) at.set(m, (p = { ...m, x: m.x + c.dx, y: m.y + c.dy })); return p; }, touch = (m, q) => Math.hypot(q.x - m.x - c.dx, q.y - m.y - c.dy) < m.r + radius(q) + 0.01;
+    const live = pairs.filter(([m, q]) => touch(m, q)), across = new Set(live.filter(([m, q]) => q.guide && overlaps(placed(m), q)).map(([, q]) => q)); if (across.has(c.parent)) continue;
+    c.clash = live.some(([m, q]) => !q.guide && overlaps(placed(m), q)); c.meet = c.clash ? 0 : live.reduce((n, [m, q]) => (m.outer && !across.has(q) ? n + shared(verts(placed(m)), q) : n), 0); (best ??= []).push(c);
+  }
+  if (!best) return free;
+  const most = Math.max(...best.map((c) => c.meet), 1e-6), score = (c) => c.cost + (c.clash ? unit * 2 : -unit * 0.8 * (c.meet / most));
+  return best.reduce((a, b) => (score(b) < score(a) - 1e-9 ? b : a));
 }
 
 /**
