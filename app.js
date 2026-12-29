@@ -2,7 +2,7 @@ import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, sha
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.17.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.17.1", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -277,7 +277,8 @@ function removePieces(list) {
 function detach(list) { for (const p of list) { doc.groups[p.g].removed.push(p.slot); const id = uid(); doc.groups[id] = { n: 1, mode: "radial", ...CENTER, removed: [] }; p.g = id; p.slot = 0; } }
 
 /* ---------- drawing ---------- */
-let loaded = 0; const images = {}; for (const f of FABRICS) { const im = new Image(); im.onload = () => { loaded++; refresh(); }; im.src = `./fabrics/${f.id}.jpg`; images[f.id] = im; }
+let loaded = 0; const images = {}; for (const f of FABRICS) { const im = new Image(); im.onload = () => { loaded++; tiles.clear(); refresh(); }; // a print drawn before its photo finished loading is drawn again
+  im.src = `./fabrics/${f.id}.jpg`; images[f.id] = im; }
 const actual = (id) => FABRICS.find((f) => f.id === id).inches;
 // With no width chosen, a photo shrinks until each piece's outline only just
 // fits on it: cutOf never lets a piece run off, so any tiny width does that.
