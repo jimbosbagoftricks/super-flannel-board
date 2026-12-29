@@ -161,3 +161,11 @@ test("rectangles meet edge to edge, and small pieces stick anywhere along a long
   const end = snap(args({ shape: "rect:6x6", side: 1, pieces: [big], pivot: far, x: 12.3, y: -12.6 })); near(end.y, -13); assert.equal(end.kind, "corner");
   const sq = snap(args({ shape: "square", pieces: [big], pivot: far, x: 10.2, y: 4 })); near(sq.x, 10); near(sq.y, 4);
 });
+
+import { guides } from "../site/geom.js";
+test("pieces line up inside an outline, turned or not, and never outside it", () => {
+  const far = { cx: 999, cy: 999 }, base = { shape: "rect:6x40", side: 1, pivot: far };
+  const p = snap(args({ ...base, pieces: guides(87, 40), x: -40.1, y: 0.5 })); near(p.x, -40.5); near(p.y, 0); assert.equal(p.kind, "corner");
+  const t = snap(args({ ...base, pieces: guides(87, 40, 90), rot: 180, x: 0.4, y: -40.2 })); near(t.x, 0); near(t.y, -40.5);
+  const out = snap(args({ ...base, pieces: guides(87, 40), x: -46.6, y: 0 })); assert.equal(out.kind, "free");
+});

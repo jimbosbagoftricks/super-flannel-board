@@ -121,6 +121,7 @@ export function contains(p, x, y) {
  * level "full": edges flush and corners matched. "edge": flush, free to slide.
  * "none": exactly at the cursor. Edges only pull a piece round by up to half
  * the angle step, so the rotation keys always stay in charge.
+ * A piece with `guide` (a direction) is an edge to line up with, not a thing to avoid.
  */
 export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, level }) {
   const me = shapeOf(shape), size = rectSize(shape), unit = size ? Math.max(1, Math.min(4, Math.min(...size) / 3)) : side, // how far snapping reaches
@@ -130,7 +131,7 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
   const tol = step ? Math.min(22.5, step / 2) + 1e-6 : 4;
   let best = null;
   const offer = (c, cost) => {
-    if (near.some((q) => overlaps(c, q))) cost += unit * 0.4;
+    if (near.some((q) => !q.guide && overlaps(c, q))) cost += unit * 0.4;
     if (!best || cost < best.cost - 1e-6) best = { ...c, cost };
   };
   for (const q of near) {
@@ -138,6 +139,7 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
     for (let i = 0; i < V.length; i++) {
       const A = V[i], B = V[(i + 1) % V.length], len = Math.hypot(B[0] - A[0], B[1] - A[1]);
       const ux = (B[0] - A[0]) / len, uy = (B[1] - A[1]) / len, nx = uy, ny = -ux; // n points out of q
+      if (q.guide && nx * q.guide[0] + ny * q.guide[1] < 0.99) continue;
       for (let j = 0; j < me.v.length; j++) {
         // flush means our edge runs opposite to the target edge
         const turn = adiff(q.rot + def(q).dir[i] + 180 - me.dir[j], rot, 360);
@@ -172,7 +174,7 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
     // a piece may sit squarely on the centre when every copy lands on itself
     const mid = { shape, x: pivot.cx, y: pivot.cy, rot: mod(rot, 360), side }, off = Math.hypot(pivot.cx - x, pivot.cy - y);
     if (off < unit * 0.3 && pivot.n && copies(mid, pivot).length === 1) offer({ ...mid, kind: "point", parent: null, point: [mid.x, mid.y] }, off);
-    for (const q of near) for (const [vx, vy] of verts(q)) tryPoint(vx, vy, me.v.map((_, i) => i), unit * 0.3, unit * 0.25, q);
+    for (const q of near) if (!q.guide) for (const [vx, vy] of verts(q)) tryPoint(vx, vy, me.v.map((_, i) => i), unit * 0.3, unit * 0.25, q);
   }
   return best || free;
 }
@@ -194,3 +196,8 @@ export function centerCut(p, W, H, fx, fy) {
   p.u = at(fx, c.W, c.w, c.ox); p.v = at(fy, c.H, c.h, c.oy);
 }
 export const cutCenter = (p, W, H) => { const c = cutOf(p, W, H); return [(c.x + c.ox) / c.W, (c.y + c.oy) / c.H]; };
+/** Guides along the inside of a w x h outline turned by a degrees. */
+export function guides(w, h, a = 0) {
+  const c = cos(a), s = sin(a), at = (gx, gy, gw, gh) => { const x = gx * (w / 2 + 0.5), y = gy * (h / 2 + 0.5); return { shape: rectId(gw, gh), x: x * c - y * s, y: x * s + y * c, rot: mod(90 + a, 360), side: 1, guide: [-gx * c + gy * s, -gx * s - gy * c] }; };
+  return [at(-1, 0, 1, h), at(1, 0, 1, h), at(0, -1, w, 1), at(0, 1, w, 1)];
+}
