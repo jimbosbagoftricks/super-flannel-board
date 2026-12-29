@@ -1,8 +1,8 @@
-import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter } from "./geom.js";
+import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter } from "./geom.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.14.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.15.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -250,6 +250,15 @@ function place() {
   if (f) hand = null; else { hand.rot = land.rot; if (!hand.keep) { hand.u = Math.random(); hand.v = Math.random(); } }
   after();
 }
+/** Cut these pieces from new, well spread spots on their fabrics. Nothing on the board moves. */
+function shuffle(list = doc.pieces) {
+  if (hand?.from) { cancelHand(); if (list !== doc.pieces) list = doc.pieces; }
+  const ids = new Set(list.filter((p) => p.fabric[0] !== "#" && !isRect(p.shape) && images[p.fabric].naturalWidth).map((p) => p.id));
+  if (!ids.size) return toast(doc.pieces.some((p) => p.block) ? "Open a block to shuffle the pieces inside it" : "No pieces here are cut from a print");
+  commit(() => { const mine = doc.pieces.filter((p) => ids.has(p.id)); for (const f of new Set(mine.map((p) => p.fabric))) { const set = mine.filter((p) => p.fabric === f); scatter(set, ...photo(f)).forEach((c, i) => Object.assign(set[i], c)); } });
+  toast(`Shuffled ${ids.size === 1 ? "1 cutout" : ids.size + " cutouts"}. Undo brings them back`);
+}
+$("shuffleBtn").onclick = () => { closePops(); shuffle(); };
 function removePieces(list) {
   commit(() => { for (const p of list) doc.groups[p.g]?.removed.push(p.slot); doc.pieces = doc.pieces.filter((p) => !list.includes(p)); });
   hover = null; closePops();
@@ -422,7 +431,7 @@ function keys() {
     ? [["Click", "Delete the set"], ["Shift Click", "Delete one piece"], ["Ctrl Z", "Undo"], ["T", "Put the delete tool away"]]
     : hand
     ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
-    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["L", "Cut list"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
+    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["L", "Cut list"], ["S", "Shuffle all cutouts"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
   L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Middle", "Drag to pan"], ["0", "Fit quilt"]);
   $("keyList").innerHTML = L.map(([k, t]) => `<dt>${K(k)}</dt><dd>${t}</dd>`).join("");
   const lv = level(), st = $("status"); st.className = "hud " + (trash ? "trash" : lv);
@@ -440,7 +449,7 @@ function pieceMenu(p, x, y) {
   $("menu").innerHTML = `<h3>${b ? esc(b.name) : shapeOf(p.shape).name}</h3><p>${b ? `Block, ${+b.w.toFixed(2)} × ${+b.h.toFixed(2)} in` : fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
   ${many ? `<div class="seg"><button data-m="whole" class="${menuWhole ? "on" : ""}">Whole set</button><button data-m="one" class="${menuWhole ? "" : "on"}">Just this one</button></div>` : ""}
   ${isRect(p.shape) && !b ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
-  ${b ? "" : palette(p.fabric)}<div class="acts">${b ? `<button data-m="edit" class="main">Edit block</button><button data-m="flip">Flip</button>` : isRect(p.shape) ? `<button data-m="build" class="main full">Build as a block</button>` : ""}<button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${p.fabric[0] === "#" || isRect(p.shape) ? "" : `<button data-m="cut">Cutout</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
+  ${b ? "" : palette(p.fabric)}<div class="acts">${b ? `<button data-m="edit" class="main">Edit block</button><button data-m="flip">Flip</button>` : isRect(p.shape) ? `<button data-m="build" class="main full">Build as a block</button>` : ""}<button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${p.fabric[0] === "#" || isRect(p.shape) ? "" : `<button data-m="cut">Cutout</button><button data-m="shuffle">Shuffle cutout${menuWhole ? "s" : ""}</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
   openAt($("menu"), x, y); refresh();
 }
 const menuPos = () => [parseFloat($("menu").style.left), parseFloat($("menu").style.top)];
@@ -454,6 +463,7 @@ $("menu").addEventListener("click", (e) => {
     case "pick": return pickUp(p, menuWhole);
     case "copy": return duplicate(p, menuWhole);
     case "cut": return openCut(p, menuWhole);
+    case "shuffle": shuffle(targets()); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos());
     case "edit": return openBlock(p.block);
     case "build": return buildFrom(targets());
     case "flip": { const ids = targets().map((q) => q.id); commit(() => doc.pieces.forEach((q) => { if (ids.includes(q.id)) q.flip = !q.flip; })); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos()); }
@@ -873,7 +883,7 @@ addEventListener("keydown", (e) => {
   else if (c === "KeyV") { const ids = [...Object.keys(SHAPES), "rect"]; chooseShape(ids[mod(ids.indexOf(isRect(shape) ? "rect" : shape) + (e.shiftKey ? -1 : 1), ids.length)]); }
   else if (c === "KeyC") turnStep(e.shiftKey ? -1 : 1);
   else if (c === "KeyR") flipMode(); else if (c === "KeyF") togglePivot(); else if (c === "KeyM") flipMatch();
-  else if (c === "KeyT") toggleTrash(); else if (c === "KeyL") openList(); else if (c === "KeyB") toggleBlocks(); else if (c === "KeyO") outline(); else if (c === "KeyH") $("keys").classList.toggle("shut");
+  else if (c === "KeyT") toggleTrash(); else if (c === "KeyS") { closePops(); shuffle(); } else if (c === "KeyL") openList(); else if (c === "KeyB") toggleBlocks(); else if (c === "KeyO") outline(); else if (c === "KeyH") $("keys").classList.toggle("shut");
   else if (c === "KeyD") { if (tab === "blocks" && holding && canPlace(holding)) takeBlock(holding); else take(current); panel(); } else if (c === "Digit0") fit();
   else if (k === "delete" || k === "backspace") {
     if (hand?.from) { undo.push(hand.from.before); redo = []; hand = null; after(); }

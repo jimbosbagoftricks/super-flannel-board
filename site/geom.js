@@ -201,3 +201,20 @@ export function guides(w, h, a = 0) {
   const c = cos(a), s = sin(a), at = (gx, gy, gw, gh) => { const x = gx * (w / 2 + 0.5), y = gy * (h / 2 + 0.5); return { shape: rectId(gw, gh), x: x * c - y * s, y: x * s + y * c, rot: mod(90 + a, 360), side: 1, guide: [-gx * c + gy * s, -gx * s - gy * c] }; };
   return [at(-1, 0, 1, h), at(1, 0, 1, h), at(0, -1, w, 1), at(0, 1, w, 1)];
 }
+/**
+ * New cutout spots for pieces of one fabric photo W x H inches, spread out so few look alike: each piece takes the
+ * best of several random spots, away from the ones already used. Half may be cut upside down for more variety.
+ * Returns [{u, v, a}] in the same order.
+ */
+export function scatter(pieces, W, H, random = Math.random) {
+  const used = [];
+  return pieces.map((p) => {
+    let best = null;
+    for (let i = 0; i < 12; i++) {
+      const c = { u: random(), v: random(), a: mod((p.a || 0) + (random() < 0.5 ? 180 : 0), 360) }, k = cutOf({ ...p, ...c }, W, H), x = k.x + k.ox, y = k.y + k.oy;
+      const near = Math.min(...used.map((o) => Math.hypot(o.x - x, o.y - y) + (o.a === c.a ? 0 : p.side)), Infinity);
+      if (!best || near > best.near) best = { c, near, x, y, a: c.a };
+    }
+    used.push(best); return best.c;
+  });
+}

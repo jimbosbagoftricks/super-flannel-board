@@ -177,3 +177,10 @@ test("every listed fabric has its picture, and works offline", () => {
   assert.deepEqual(JSON.parse(/FABRICS = (\[.*?\])/.exec(readFileSync(new URL("service-worker.js", dir), "utf8"))[1]).sort(), ids);
   for (const f of FABRICS) assert.ok(f.inches > 0 && f.name && f.group && (!f.tile || f.tile.every((n) => n > 0 && n <= 1)), f.id);
 });
+import { scatter } from "../site/geom.js";
+test("shuffled cutouts stay on the photo and spread out better than chance", () => {
+  const P = Array.from({ length: 24 }, () => ({ shape: "d45", side: 2, u: 0.5, v: 0.5, a: 30 })), W = 8, H = 8;
+  const gap = (list) => { const c = list.map((q) => { const k = cutOf({ ...P[0], ...q }, W, H); assert.ok(k.x >= -1e-9 && k.y >= -1e-9 && k.x + k.w <= k.W + 1e-9 && k.y + k.h <= k.H + 1e-9); return [k.x + k.ox, k.y + k.oy, q.a]; }); return c.reduce((s, a, i) => s + Math.min(...c.filter((_, j) => j !== i).map((b) => Math.hypot(a[0] - b[0], a[1] - b[1]) + (a[2] === b[2] ? 0 : 2))), 0) / c.length; };
+  let ours = 0, chance = 0; for (let i = 0; i < 40; i++) { const s = scatter(P, W, H); assert.ok(s.every((q) => q.a === 30 || q.a === 210)); ours += gap(s); chance += gap(P.map(() => ({ u: Math.random(), v: Math.random(), a: Math.random() < 0.5 ? 30 : 210 }))); }
+  assert.ok(ours > chance * 1.2, `${ours / chance}`);
+});
