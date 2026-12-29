@@ -2,7 +2,7 @@ import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, sha
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.15.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.16.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -258,7 +258,17 @@ function shuffle(list = doc.pieces) {
   commit(() => { const mine = doc.pieces.filter((p) => ids.has(p.id)); for (const f of new Set(mine.map((p) => p.fabric))) { const set = mine.filter((p) => p.fabric === f); scatter(set, ...photo(f)).forEach((c, i) => Object.assign(set[i], c)); } });
   toast(`Shuffled ${ids.size === 1 ? "1 cutout" : ids.size + " cutouts"}. Undo brings them back`);
 }
-$("shuffleBtn").onclick = () => { closePops(); shuffle(); };
+// Jobs for the whole board, done once in a while: no keys, just this menu.
+const TOOLS = {
+  list: ["Cut list", "What to cut and how much fabric to buy, with seams.", () => openList()],
+  shuffle: ["Shuffle cutouts", "Cuts every piece from a new spot on its fabric. Nothing moves.", () => shuffle()],
+};
+$("toolsBtn").onclick = () => {
+  if (!$("toolsPop").hidden) return closePops(); const r = $("toolsBtn").getBoundingClientRect(); closePops();
+  $("toolsPop").innerHTML = `<h3>${doc.open ? "Block" : "Quilt"} tools</h3><p>For ${doc.open ? "everything in this block" : "the whole quilt at once"}</p>${Object.entries(TOOLS).map(([k, [name, what]]) => `<button data-tool="${k}" class="tool"><b>${name}</b><span>${what}</span></button>`).join("")}`;
+  openAt($("toolsPop"), r.left - 246, r.top - 20);
+};
+$("toolsPop").addEventListener("click", (e) => { const b = e.target.closest("[data-tool]"); if (b) { closePops(); TOOLS[b.dataset.tool][2](); } });
 function removePieces(list) {
   commit(() => { for (const p of list) doc.groups[p.g]?.removed.push(p.slot); doc.pieces = doc.pieces.filter((p) => !list.includes(p)); });
   hover = null; closePops();
@@ -420,7 +430,7 @@ function panel() {
   $("pivotVal").textContent = sym.cx || sym.cy ? "This spot" : "Center";
   $("matchVal").textContent = match ? "On" : "Off"; $("stepVal").textContent = step ? step + "°" : "Off";
   $("trashBtn").classList.toggle("on", trash); $("trashVal").textContent = trash ? "On" : "Off";
-  drawBlocks(); $("quilt").classList.toggle("inBlock", !!doc.open); $("quiltTitle").textContent = doc.open ? "Block" : "Quilt"; $("bindChip").style = doc.binding ? chip(doc.binding.fabric) : ""; $("bindVal").textContent = doc.binding ? "Change" : "None";
+  drawBlocks(); $("quilt").classList.toggle("inBlock", !!doc.open); $("quiltTitle").textContent = doc.open ? "Block" : "Quilt"; $("toolsName").textContent = doc.open ? "Block tools" : "Quilt tools"; $("bindChip").style = doc.binding ? chip(doc.binding.fabric) : ""; $("bindVal").textContent = doc.binding ? "Change" : "None";
   $("outlineVal").textContent = doc.outline.on ? "On" : "Off";
   for (const [i, k] of [["outW", "w"], ["outH", "h"], ["outA", "a"]]) if (document.activeElement !== $(i)) $(i).value = +(doc.outline[k] || 0).toFixed(2);
   $("bgChip").style = chip(doc.bg); $("count").textContent = allCount(); savedLine(); warn(); keys();
@@ -431,14 +441,14 @@ function keys() {
     ? [["Click", "Delete the set"], ["Shift Click", "Delete one piece"], ["Ctrl Z", "Undo"], ["T", "Put the delete tool away"]]
     : hand
     ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
-    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["L", "Cut list"], ["S", "Shuffle all cutouts"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
+    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
   L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Middle", "Drag to pan"], ["0", "Fit quilt"]);
   $("keyList").innerHTML = L.map(([k, t]) => `<dt>${K(k)}</dt><dd>${t}</dd>`).join("");
   const lv = level(), st = $("status"); st.className = "hud " + (trash ? "trash" : lv);
   st.textContent = trash ? "Delete tool: click a set to remove it" : !hand ? (setOn() ? "Double-click a block to edit it, right-click to change that spot" : "Hand empty. Pick a shape or fabric, or press D") : { full: "Snapping to corners and edges", edge: "Edges only: slide along the line", none: "Snapping off" }[lv];
 }
 let tt; function toast(m) { $("toast").textContent = m; $("toast").classList.add("show"); clearTimeout(tt); tt = setTimeout(() => $("toast").classList.remove("show"), 2200); }
-const pops = ["menu", "bgPop", "rolePop", "cellPop"], popped = () => pops.some((p) => !$(p).hidden);
+const pops = ["menu", "toolsPop", "bgPop", "rolePop", "cellPop"], popped = () => pops.some((p) => !$(p).hidden);
 function closePops() { menuFor = cellFor = role = null; for (const p of pops) $(p).hidden = true; }
 function openAt(el, x, y) { el.hidden = false; const r = el.getBoundingClientRect(); el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px"; el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px"; }
 const palette = (sel) => `<div class="grid">${[...FABRICS, ...PLAINS].map((f) => swatch(f.id, f.id === sel)).join("")}<input type="color" value="${sel[0] === "#" ? sel : "#d8a13a"}" aria-label="Plain color" title="Plain color" style="width:100%;height:auto;aspect-ratio:1"></div>`;
@@ -648,7 +658,7 @@ function knob(p, c, z) {
 }
 function drawCut() {
   if (!cut) return; const p = cutPiece(), im = images[cut.fabric], r = devicePixelRatio || 1, set = groupOf(p).filter((q) => q.fabric === p.fabric && q.shape === p.shape);
-  const c = cutOf(p, ...photo(cut.fabric)), room = [Math.min(innerWidth - 60, 700), innerHeight - 290];
+  const c = cutOf(p, ...photo(cut.fabric)), room = [Math.min(innerWidth - 60, 700), innerHeight - 340];
   const z = (cut.scale = Math.min(room[0] / c.W, room[1] / c.H)), W = c.W * z, H = c.H * z;
   cc.style.width = W + "px"; cc.style.height = H + "px"; cc.width = W * r; cc.height = H * r;
   cg.setTransform(r, 0, 0, r, 0, 0); cg.drawImage(im, 0, 0, W, H);
@@ -765,7 +775,7 @@ function listText() {
   return [`${l.title} cut list`, `${l.total} pieces. Cut sizes include ${frac(prefs.seam)} in seam allowance on all sides.`, "", ...l.fabrics.flatMap((f) => [`${fabName(f.fabric)}: ${buy(f)}`, ...f.rows.map((q) => `  ${q.n} ${partName(q)}: ${q.cut ? `cut ${q.cut.map(frac).join(" x ")} in each. ` : ""}${how(q)}`)]),
     ...(b ? ["", `Background, ${fabName(doc.bg)}: ${frac(b.w)} x ${frac(b.h)} in${b.panels > 1 ? ` from ${b.panels} joined panels` : ""}, ${frac(b.yards)} yd`] : []), ...(l.bind ? ["", `Binding, ${bindText(l.bind)}`] : []), ...(l.counts.length ? ["", "Blocks to make:", ...l.counts.map(([n, k]) => `  ${k} ${n}`)] : []), ...(l.papers.length ? ["", "Paper templates (finished size, no seam allowance):"] : []), ...l.papers.map((p) => `  ${p.n} ${shapeOf(p.shape).name}, ${p.side} in`), "", ...l.notes].join("\n");
 }
-$("listBtn").onclick = openList; $("listClose").onclick = closeList;
+$("listClose").onclick = closeList;
 for (const [id, k] of [["listSeam", "seam"], ["listStock", "stock"]]) $(id).addEventListener("change", (e) => { prefs[k] = k === "seam" ? +e.target.value : e.target.value; try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} drawList(); });
 $("listPrint").onclick = () => print();
 $("listCopy").onclick = async () => { try { await navigator.clipboard.writeText(listText()); toast("Cut list copied"); } catch { toast("Could not copy"); } };
@@ -883,7 +893,7 @@ addEventListener("keydown", (e) => {
   else if (c === "KeyV") { const ids = [...Object.keys(SHAPES), "rect"]; chooseShape(ids[mod(ids.indexOf(isRect(shape) ? "rect" : shape) + (e.shiftKey ? -1 : 1), ids.length)]); }
   else if (c === "KeyC") turnStep(e.shiftKey ? -1 : 1);
   else if (c === "KeyR") flipMode(); else if (c === "KeyF") togglePivot(); else if (c === "KeyM") flipMatch();
-  else if (c === "KeyT") toggleTrash(); else if (c === "KeyS") { closePops(); shuffle(); } else if (c === "KeyL") openList(); else if (c === "KeyB") toggleBlocks(); else if (c === "KeyO") outline(); else if (c === "KeyH") $("keys").classList.toggle("shut");
+  else if (c === "KeyT") toggleTrash(); else if (c === "KeyB") toggleBlocks(); else if (c === "KeyO") outline(); else if (c === "KeyH") $("keys").classList.toggle("shut");
   else if (c === "KeyD") { if (tab === "blocks" && holding && canPlace(holding)) takeBlock(holding); else take(current); panel(); } else if (c === "Digit0") fit();
   else if (k === "delete" || k === "backspace") {
     if (hand?.from) { undo.push(hand.from.before); redo = []; hand = null; after(); }
