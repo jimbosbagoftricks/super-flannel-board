@@ -1,10 +1,10 @@
 import { verts, copies, ops, overlaps, contains, same, snap, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter, isPoly, sized } from "./geom.js";
 import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, meet } from "./poly.js";
-import { asPiece, slice, pen, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
+import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.22.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.23.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -501,6 +501,7 @@ function findNib() {
   if (doc.outline.on) { corners.push(...outlineCorners()); edges.push(...ring(outlineCorners())); }
   if (tool !== "edit") for (const p of draft) corners.push(...lineCopies(p, [p[0] + 1, p[1]], sym).map((l) => l[0]));
   if (sym.mode === "mirror") for (let k = 0; k < sym.n; k++) { const t = (Math.PI * k) / sym.n + Math.PI / 2, c = Math.cos(t) * 200, s = Math.sin(t) * 200; edges.push([[sym.cx - c, sym.cy - s], [sym.cx + c, sym.cy + s]]); }
+  if (held >= 0) { corners.length = 1; for (const [a] of edges) corners.push(a); return (nib = nudge({ x, y, was: edit.from, prev: draft.at(held - 1), next: draft[(held + 1) % draft.length], corners, edges, grid, gridEdges: gridEdges(grid), turn: doc.outline.a || 0, level: level(), reach: 11 / cam.z })); }
   return (nib = pen({ x, y, from, corners, edges, grid, gridEdges: gridEdges(grid), turn: doc.outline.a || 0, step, level: level(), length: lineLength(), reach: 11 / cam.z, close: tool === "draw" && draft.length > 2 ? draft[0] : null }));
 }
 function penClick() {
@@ -535,7 +536,7 @@ const mids = () => draft.map((a, i) => { const b = draft[(i + 1) % draft.length]
 const grab = (list, r) => { const [x, y] = world(mouse.x, mouse.y); let best = -1, d = r / cam.z; list.forEach((p, i) => { const k = Math.hypot(p[0] - x, p[1] - y); if (k < d) { d = k; best = i; } }); return best; };
 function editClick() {
   if (edit.held >= 0) { findNib(); if (!nib) return; const next = draft.map((p, i) => (i === edit.held ? [nib.x, nib.y] : p)); if (!simple(next)) return toast("Lines in a shape cannot cross"); draft = next; edit.held = -1; nib = null; panel(); return refresh(); }
-  let i = grab(draft, 13); edit.was = [...draft]; if (i < 0) { const m = grab(mids(), 13); if (m < 0) return; draft.splice(m + 1, 0, mids()[m]); i = m + 1; } edit.held = i; panel(); refresh();
+  let i = grab(draft, 13); edit.was = [...draft]; if (i < 0) { const m = grab(mids(), 13); if (m < 0) return; draft.splice(m + 1, 0, mids()[m]); i = m + 1; } edit.held = i; edit.from = draft[i]; panel(); refresh();
 }
 function finishEdit() {
   if (edit.held >= 0) penBack(); const v = clean(draft), { id, base, pid } = edit, t = (base.rot * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
@@ -568,6 +569,9 @@ function drawTool(px) {
   if (nib?.edge) line(nib.edge, "#3dffc0", 3);
   if (tool === "edit") {
     const v = draft.map((p, i) => (i === edit.held && tip ? tip : p)); g.beginPath(); v.forEach((p) => g.lineTo(...p)); g.closePath(); g.fillStyle = "rgba(240,180,69,.25)"; g.fill(); line(v, "#0e1514", 5, true); line(v, "#f0b445", 2.5, true);
+    if (edit.held >= 0) { // the two lines that met here, carried on past the corner
+      [draft.at(edit.held - 1), draft[(edit.held + 1) % draft.length]].forEach((a, i) => { const b = edit.from, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, on = nib?.rail === i, far = [a[0] + ((b[0] - a[0]) / l) * 200, a[1] + ((b[1] - a[1]) / l) * 200]; g.setLineDash([7 * px, 6 * px]); line([a, far], "rgba(14,21,20,.75)", on ? 4.5 : 3); line([a, far], on ? "#3dffc0" : "#f3ecdd", on ? 2.5 : 1.2); g.setLineDash([]); });
+    }
     if (edit.held < 0) for (const p of mids()) dot(p, 4, "#a9b5ab"); v.forEach((p, i) => dot(p, i === edit.held ? 8 : 6.5, i === edit.held ? "#3dffc0" : "#f3ecdd")); return;
   }
   const pts = tip && draft.length ? [...draft, tip] : draft;
@@ -580,13 +584,13 @@ function drawTool(px) {
 const opsNow = () => ops(sym).map((op, i) => Object.assign((p) => pointCopy(op, p, sym), { first: !i }));
 /** The length and angle of the line being drawn, beside the pen. */
 function toolLabel(r) {
-  const from = tool === "edit" ? edit.held >= 0 && draft.at(edit.held - 1) : draft.at(-1); if (!nib || !from) return; const dx = nib.x - from[0], dy = nib.y - from[1], n = Math.hypot(dx, dy); if (n < 0.05) return;
+  const from = tool === "edit" ? edit.held >= 0 && (nib?.rail === 1 ? draft[(edit.held + 1) % draft.length] : draft.at(edit.held - 1)) : draft.at(-1); if (!nib || !from) return; const dx = nib.x - from[0], dy = nib.y - from[1], n = Math.hypot(dx, dy); if (n < 0.05) return;
   const text = `${long(n)} in   ${+mod((-Math.atan2(dy, dx) * 180) / Math.PI, 360).toFixed(1) % 360}°`, x = (nib.x - cam.x) * cam.z + innerWidth / 2 + 16, y = (nib.y - cam.y) * cam.z + innerHeight / 2 - 18;
   g.setTransform(r, 0, 0, r, 0, 0); g.font = '600 14px "Barlow","Inter","Noto Sans",system-ui,sans-serif'; const w = g.measureText(text).width; g.fillStyle = "rgba(14,21,20,.92)"; g.beginPath(); g.roundRect(x - 7, y - 16, w + 14, 23, 6); g.fill(); g.fillStyle = "#f3ecdd"; g.fillText(text, x, y);
 }
 const toolKeys = () => (tool === "edit" ? [["Click", edit.held < 0 ? "Pick up a corner, or add one" : "Put the corner down"], ["Del", "Remove a corner"], ["Enter", "Done"], ["Esc", "Cancel"]] : tool === "slice" ? [["Click", draft.length ? "End the cut" : "Start a cut"], ["Backspace", "Start again"]] : [["Click", draft.length ? "Next corner" : "First corner"], ["Enter", "Close the shape"], ["Backspace", "Take back a corner"]])
-  .concat([["G", "Grid"], ["N", "Snap to grid"], ["C", "Angle snap"], ...(tool === "edit" ? [] : [["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"]]), ["Alt", "Edges only"], ["Ctrl Alt", "No snapping"], ...(tool === "edit" ? [] : [["Esc", draft.length ? "Drop this line" : "Put the tool away"]])]);
-const toolStatus = () => (tool === "edit" ? "Move the corners, then press Enter. Every copy changes" : tool === "slice" ? (draft.length ? "Click where the cut ends" : "Slice: click where the cut starts") : !draft.length ? "Draw: click the first corner" : draft.length < 3 ? "Click the next corner" : "Click the first corner again to close the shape");
+  .concat([["G", "Grid"], ["N", "Snap to grid"], ...(tool === "edit" ? [] : [["C", "Angle snap"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"]]), ["Alt", tool === "edit" ? "Follow lines only" : "Edges only"], ["Ctrl Alt", "No snapping"], ...(tool === "edit" ? [] : [["Esc", draft.length ? "Drop this line" : "Put the tool away"]])]);
+const toolStatus = () => (tool === "edit" ? (edit.held < 0 ? "Click a corner to move it, then press Enter. Every copy changes" : "Follow a dashed line to keep that side straight") : tool === "slice" ? (draft.length ? "Click where the cut ends" : "Slice: click where the cut starts") : !draft.length ? "Draw: click the first corner" : draft.length < 3 ? "Click the next corner" : "Click the first corner again to close the shape");
 function drawMine(made) {
   const count = (id) => (made[id] || 0) + (mirrored(id) === id ? 0 : made[mirrored(id)] || 0), seen = new Set(), loose = []; // shapes on the board, from slicing or another computer, that are not saved
   for (const id of Object.keys(made)) if (isPoly(id) && !saved(id) && !seen.has(form(id))) { seen.add(form(id)); seen.add(form(mirrored(id))); loose.push(id); }
