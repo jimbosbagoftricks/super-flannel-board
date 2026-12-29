@@ -42,10 +42,10 @@ kbd.on{background:var(--hot);color:#221a08;border-color:#8a6115}
 .dial b{position:absolute;inset:0;display:grid;place-items:center;font-size:26px;text-shadow:0 0 6px #000,0 0 3px #000}
 .dial kbd{position:absolute;left:2px;top:2px}
 .stack{flex:1;display:flex;flex-direction:column;gap:5px;justify-content:center}
-.stack button,#outlineBtn,#gridBtn,#trashBtn,#blocksBtn,#toolsBtn,.wide{display:flex;align-items:center;gap:7px;width:100%;text-align:left}
-#gridBtn{margin-top:8px}#trashBtn{margin-top:5px}#blocksBtn,#toolsBtn{margin-top:5px}#trashBtn.on{background:rgba(255,91,77,.35)}#trashBtn.on span{color:var(--ink)}
+.stack button,#outlineBtn,#gridBtn,#snapBtn,#trashBtn,#blocksBtn,#toolsBtn,.wide{display:flex;align-items:center;gap:7px;width:100%;text-align:left}
+#gridBtn{margin-top:8px}#snapBtn,#trashBtn{margin-top:5px}#blocksBtn,#toolsBtn{margin-top:5px}#trashBtn.on{background:rgba(255,91,77,.35)}#trashBtn.on span{color:var(--ink)}
 #status.trash{color:#ffb3ab}
-.stack span,#outlineBtn span,#gridBtn span,#trashBtn span,#blocksBtn span,#toolsBtn span,.wide span{flex:1;color:var(--dim)}
+.stack span,#outlineBtn span,#gridBtn span,#snapBtn span,#trashBtn span,#blocksBtn span,#toolsBtn span,.wide span{flex:1;color:var(--dim)}
 b{font-weight:600}
 #right{position:fixed;right:10px;top:10px;bottom:54px;width:214px;display:flex;flex-direction:column;gap:8px;pointer-events:none}
 #right>.hud{position:static;pointer-events:auto}#quilt{flex:none}
