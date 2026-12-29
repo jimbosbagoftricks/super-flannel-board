@@ -1,8 +1,8 @@
-import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter } from "./geom.js";
+import { verts, copies, overlaps, contains, same, snap, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter } from "./geom.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.12.1", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.13.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -30,35 +30,39 @@ function travel(from, to, word) {
   turnedAt = 0;
   if (hand?.from) return cancelHand();
   if (!from.length) return toast("Nothing to " + word);
-  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); doc = JSON.parse(from.pop()); closePops(); if (was !== doc.open) { hand = null; reset(); } after(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
+  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); doc = JSON.parse(from.pop()); closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
 }
 function validate(d) {
   const num = Number.isFinite;
   if (!d || d.v !== 1 || !Array.isArray(d.pieces) || typeof d.groups !== "object" || !d.groups) throw 0;
   const out = { ...blank(), side: num(d.side) && d.side > 0 ? d.side : 2, name: String(d.name || "Untitled").slice(0, 60) };
   const fab = (f) => (Object.hasOwn(RENAMED, f) ? RENAMED[f] : FABRICS.some((x) => x.id === f) || /^#[0-9a-f]{6}$/i.test(f) ? f : "#999999");
+  const known = new Map(), clampSize = (v, or) => (num(v) ? Math.min(MOST, Math.max(1, v)) : or); // block id -> size; designs from 0.12 had one size for all
+  if (Array.isArray(d.blocks)) for (const b of d.blocks) if (/^\w{1,12}$/.test(b.id) && b.id !== PLAIN) known.set(b.id, { w: clampSize(b.w ?? d.block?.w, 12), h: clampSize(b.h ?? d.block?.h, 12) });
   const scene = (d) => { // the pieces, sets and background of the quilt or of one block
     if (!d || !Array.isArray(d.pieces) || typeof d.groups !== "object" || !d.groups) throw 0;
     const out = { pieces: [], groups: {}, bg: fab(d.bg) }; if (num(d.bgWidth) && d.bgWidth >= 0.5 && d.bgWidth <= 200) out.bgWidth = d.bgWidth;
     for (const [id, q] of Object.entries(d.groups)) if (q.n >= 1 && q.n <= 8) out.groups[id] = { n: q.n | 0, mode: q.mode === "mirror" ? "mirror" : "radial", cx: +q.cx || 0, cy: +q.cy || 0, removed: Array.isArray(q.removed) ? q.removed.filter(num) : [] };
-    for (const p of d.pieces) { if (![p.x, p.y, p.rot, p.side].every(num) || p.side <= 0 || !shapeOf(p.shape) || !out.groups[p.g]) throw 0; out.pieces.push({ id: uid(), g: p.g, slot: p.slot | 0, shape: p.shape || "d45", x: p.x, y: p.y, rot: p.rot, side: p.side, fabric: fab(p.fabric), u: +p.u || 0, v: +p.v || 0, a: +p.a || 0 }); }
+    for (const p of d.pieces) { if (![p.x, p.y, p.rot, p.side].every(num) || p.side <= 0 || !shapeOf(p.shape) || !out.groups[p.g]) throw 0; const b = known.get(p.block); out.pieces.push({ id: uid(), g: p.g, slot: p.slot | 0, shape: p.shape || "d45", x: p.x, y: p.y, rot: p.rot, side: p.side, fabric: fab(p.fabric), u: +p.u || 0, v: +p.v || 0, a: +p.a || 0, ...(b && { block: p.block, flip: !!p.flip, shape: rectId(b.w, b.h), side: 1 }) }); }
     return out;
   };
   const edges = (o = {}) => ({ on: o.on !== false, w: num(o.w) ? Math.min(120, Math.max(4, o.w)) : 24, h: num(o.h) ? Math.min(120, Math.max(4, o.h)) : 24, a: num(o.a) ? mod(o.a, 360) : 0 });
   Object.assign(out, scene(d)); out.outline = edges(d.outline);
   for (const f of FABRICS) if (num(d.widths?.[f.id]) && d.widths[f.id] >= 0.5) out.widths[f.id] = d.widths[f.id];
   const clamp = (v, lo, hi, or) => (num(v) ? Math.min(hi, Math.max(lo, v)) : or), has = (id) => out.blocks.some((b) => b.id === id);
-  if (Array.isArray(d.blocks)) for (const b of d.blocks) if (/^\w{1,12}$/.test(b.id) && b.id !== PLAIN && !has(b.id)) out.blocks.push({ id: b.id, name: String(b.name || "Block").slice(0, 40), ...scene(b) });
-  out.block = { w: clamp(d.block?.w, 4, 60, 12), h: clamp(d.block?.h, 4, 60, 12) };
+  if (Array.isArray(d.blocks)) for (const b of d.blocks) if (known.has(b.id) && !has(b.id)) out.blocks.push({ id: b.id, name: String(b.name || "Block").slice(0, 40), ...known.get(b.id), ...(b.named === false && { named: false }), ...scene(b) });
+  out.block = { w: clampSize(d.block?.w, 12), h: clampSize(d.block?.h, 12) };
   const q = d.set; if (q && out.blocks.length) {
     const t = newSet(has(q.main) ? q.main : out.blocks[0].id, clamp(q.cols, 1, 20, 2) | 0, clamp(q.rows, 1, 20, 2) | 0);
     t.on = q.on !== false; if (Object.hasOwn(SETS, q.set)) t.set = q.set; if (Object.hasOwn(TURNS, q.turn)) t.turn = q.turn; if (q.other === PLAIN || has(q.other)) t.other = q.other;
     for (const k of ["fab", "sashFab", "postFab", "borderFab"]) if (q[k]) t[k] = fab(q[k]);
     t.sash = q.sash > 0 ? clamp(q.sash, 0.5, 12, 0) : 0; t.border = q.border > 0 ? clamp(q.border, 0.5, 12, 0) : 0;
     for (const [k, c] of Object.entries(q.cells || {})) if (/^\d+,\d+(,i)?$/.test(k)) { const e = {}; if (c.b === PLAIN || has(c.b)) e.b = c.b; if ([90, 180, 270].includes(c.rot)) e.rot = c.rot; if (c.flip) e.flip = true; if (Object.keys(e).length) t.cells[k] = e; }
-    if (fits(layout(t, out.block.w, out.block.h))) out.set = t;
+    const m = known.get(t.main); cleanSet(t, out.blocks); if (fits(layout(t, m.w, m.h))) out.set = t;
   }
-  if (has(d.open) && d.home) { out.open = d.open; out.home = { ...scene(d.home), outline: edges(d.home.outline) }; out.outline = { on: true, ...out.block, a: 0 }; }
+  if (has(d.open) && d.home) { out.open = d.open; out.home = { ...scene(d.home), outline: edges(d.home.outline) }; out.outline = { on: true, ...known.get(d.open), a: 0 }; }
+  const inside = (id, seen) => { if (seen.includes(id)) throw 0; for (const p of (id === out.open ? out : out.blocks.find((b) => b.id === id)).pieces) if (p.block) inside(p.block, [...seen, id]); };
+  for (const b of out.blocks) inside(b.id, []); // a block can never hold itself
   if (d.binding) out.binding = { show: clamp(d.binding.show, 0.125, 1, 0.25), cut: clamp(d.binding.cut, 1, 4, 2.5), fabric: fab(d.binding.fabric) };
   return out;
 }
@@ -93,60 +97,112 @@ const sideOf = (id) => (isRect(id) ? 1 : doc.side);
 // so every tool works the same inside a block.
 const MOST = 120, fits = (L) => L.W <= MOST + 0.01 && L.H <= MOST + 0.01;
 const sceneOf = (d) => ({ pieces: d.pieces, groups: d.groups, bg: d.bg, ...(d.bgWidth && { bgWidth: d.bgWidth }) });
-const blockOf = (id) => { const b = doc.blocks.find((q) => q.id === id); return b && b.id === doc.open ? { id: b.id, name: b.name, ...sceneOf(doc) } : b; };
+const blockOf = (id) => { const b = doc.blocks.find((q) => q.id === id); return b && b.id === doc.open ? { id: b.id, name: b.name, w: b.w, h: b.h, ...sceneOf(doc) } : b; };
+/** True when block `id` is, or has somewhere inside it, block `other`. */
+const holds = (id, other) => id === other || blockOf(id).pieces.some((p) => p.block && holds(p.block, other));
+const canPlace = (id) => !doc.open || !holds(id, doc.open);
+/** Size of one spot in the repeat: that of its main block. */
+const cell = (t = doc.set) => doc.blocks.find((b) => b.id === t?.main) || doc.block;
+/** Drop anything from a repeat that is gone or no longer the size of its main block. */
+function cleanSet(t, blocks) {
+  const m = blocks.find((b) => b.id === t.main), good = (id) => { const b = blocks.find((q) => q.id === id); return id === PLAIN || (!!b && b.w === m.w && b.h === m.h); }; let lost = 0;
+  if (t.other && !good(t.other)) { t.other = ""; lost++; } for (const [k, c] of Object.entries(t.cells)) if (c.b && !good(c.b)) { delete t.cells[k]; lost++; } return lost;
+}
 const show = (scene) => { delete doc.bgWidth; Object.assign(doc, scene); };
 const setOn = () => !doc.open && !!doc.set?.on;
 let laid = { key: "", L: null };
-function quiltLayout() { const key = JSON.stringify([doc.set, doc.block]); if (laid.key !== key) laid = { key, L: layout(doc.set, doc.block.w, doc.block.h) }; return laid.L; }
-const cellAt = (x, y) => (setOn() ? quiltLayout().cells.find((q) => inCell(q, doc.block.w, doc.block.h, x, y)) : null);
+function quiltLayout() { const key = JSON.stringify([doc.set, cell().w, cell().h]); if (laid.key !== key) laid = { key, L: layout(doc.set, cell().w, cell().h) }; return laid.L; }
+const cellAt = (x, y) => (setOn() ? quiltLayout().cells.find((q) => inCell(q, cell().w, cell().h, x, y)) : null);
 const tooBig = (L) => toast(`That would be ${Math.ceil(L.W)} × ${Math.ceil(L.H)} in. Quilts here can be up to ${MOST} in`);
 function fitOutline() { if (doc.set?.on) { const L = quiltLayout(), o = doc.open ? doc.home : doc; o.outline = { on: true, w: L.W, h: L.H, a: 0 }; } }
 function stow() { Object.assign(doc.blocks.find((b) => b.id === doc.open), { bgWidth: undefined }, sceneOf(doc)); show(doc.home); delete doc.home; delete doc.open; }
 function unhand() { if (hand?.from) cancelHand(); hand = null; trash = false; hover = null; closePops(); }
+/** A new block needs a name before you leave it, so it can be found in the Blocks tab. Returns true when it asked. */
+let afterName = null;
+function askName(then) {
+  const b = doc.blocks.find((q) => q.id === doc.open); if (b?.named !== false) return false;
+  unhand(); afterName = then; $("nameInput").value = ""; $("nameNote").textContent = ""; $("nameBox").hidden = false; $("nameInput").focus(); return true;
+}
+function setName(id, text) {
+  const name = text.trim().slice(0, 40); if (!name) return "Type a name first";
+  if (doc.blocks.some((b) => b.id !== id && b.name.toLowerCase() === name.toLowerCase())) return `There is already a block called ${name}`;
+  commit(() => { const b = doc.blocks.find((q) => q.id === id); b.name = name; delete b.named; }); return "";
+}
+$("nameForm").addEventListener("submit", (e) => {
+  e.preventDefault(); const wrong = setName(doc.open, $("nameInput").value); if (wrong) { $("nameNote").textContent = wrong; return $("nameInput").focus(); }
+  const next = afterName, { name } = doc.blocks.find((b) => b.id === doc.open); closeName(); next(); toast(`${name} is in the Blocks tab`);
+});
+const closeName = () => { $("nameBox").hidden = true; afterName = null; document.activeElement?.blur(); };
+$("nameBack").onclick = closeName;
 function openBlock(id) {
-  unhand(); if (doc.open === id) return; if (doc.open) stow();
-  const b = doc.blocks.find((q) => q.id === id); doc.home = { ...sceneOf(doc), outline: doc.outline }; doc.open = id; show(sceneOf(b)); doc.outline = { on: true, ...doc.block, a: 0 };
-  reset(); $("blocks").hidden = false; $("keys").classList.add("shut"); after(); fit(); if (!doc.pieces.length) { take(current); panel(); }
+  unhand(); if (doc.open === id || askName(() => openBlock(id))) return; if (doc.open) stow(); else repeats = setOn();
+  const b = doc.blocks.find((q) => q.id === id); doc.home = { ...sceneOf(doc), outline: doc.outline }; doc.open = id; show(sceneOf(b)); doc.outline = { on: true, w: b.w, h: b.h, a: 0 };
+  reset(); $("blocks").hidden = false; $("keys").classList.add("shut"); after(); fit();
 }
-function closeBlock() { unhand(); if (!doc.open) return; stow(); fitOutline(); reset(); after(); fit(); }
+function closeBlock() { unhand(); if (!doc.open || askName(closeBlock)) return; stow(); fitOutline(); setTab("blocks"); reset(); $("blocks").hidden = !setOn(); after(); fit(); }
 const nextName = () => { for (let i = 0; ; i++) { const n = "Block " + (i < 26 ? String.fromCharCode(65 + i) : i + 1); if (!doc.blocks.some((b) => b.name === n)) return n; } };
-/** Add a block. The first one also lays out the quilt, unless there are loose pieces it would sit under. */
-function addBlock(scene, name = nextName()) {
-  const id = uid();
-  doc.blocks.push({ id, name, pieces: [], groups: {}, bg: "#efe4cf", ...JSON.parse(JSON.stringify(scene || {})) });
-  if (!doc.set) { const o = (doc.home || doc).outline, n = (a, b) => Math.max(1, Math.min(20, Math.floor(MOST / b), Math.round(a / b))); doc.set = { ...newSet(id, n(o.w, doc.block.w), n(o.h, doc.block.h)), on: !(doc.home || doc).pieces.length }; fitOutline(); }
-  return id;
+function addBlock(scene, size = doc.block, name) { const id = uid(); doc.blocks.push({ id, name: name || nextName(), ...(!name && { named: false }), w: size.w, h: size.h, pieces: [], groups: {}, bg: "#efe4cf", ...JSON.parse(JSON.stringify(scene || {})) }); return id; }
+/** Settings for repeating a block to about fill the quilt. */
+function startSet(main) { const o = doc.outline, b = doc.blocks.find((q) => q.id === main), n = (a, d) => Math.max(1, Math.min(20, Math.floor(MOST / d), Math.round(a / d))); return newSet(main, n(o.w, b.w), n(o.h, b.h)); }
+function repeatBlocks() { if (hand?.from) cancelHand(); if (doc.set) return patchSet({ on: !doc.set.on }); commit(() => { doc.set = startSet(doc.blocks.at(-1).id); fitOutline(); }); panel(); fit(); }
+/** Rectangles on the board become one new block of the same size, opened for piecing. */
+function buildFrom(list) {
+  if (askName(() => buildFrom(doc.pieces.filter((p) => list.some((q) => q.id === p.id))))) return;
+  const [w, h] = rectSize(list[0].shape), ids = list.map((p) => p.id); let id;
+  commit(() => { id = addBlock({ bg: list[0].fabric }, { w, h }); doc.block = { w, h }; for (const p of doc.pieces) if (ids.includes(p.id)) { const q = doc.groups[p.g]; Object.assign(p, { block: id, flip: twin(q, p.slot), fabric: HOLD }); } });
+  setTab("blocks"); openBlock(id); toast(`${blockOf(id).name}: piece it here, then go back to the quilt`);
 }
-function newBlock() { unhand(); let id; commit(() => (id = addBlock())); openBlock(id); }
-function copyBlock() { unhand(); let id; commit(() => (id = addBlock(sceneOf(doc), (doc.blocks.find((b) => b.id === doc.open).name + " copy").slice(0, 40)))); openBlock(id); toast("This is the copy. The first one is unchanged"); }
+function sizeBlock(id, w, h) { // every placed copy follows
+  if (doc.set && doc.set.main === id) { const L = layout(doc.set, w, h); if (doc.set.on && !fits(L)) { tooBig(L); return false; } }
+  let lost = 0; commit(() => {
+    Object.assign(doc.blocks.find((b) => b.id === id), { w, h }); doc.block = { w, h }; Object.assign(doc.outline, { w, h });
+    for (const scene of [doc, doc.home, ...doc.blocks]) for (const p of scene?.pieces || []) if (p.block === id) p.shape = rectId(w, h);
+    if (doc.set) { lost = cleanSet(doc.set, doc.blocks); fitOutline(); }
+  }); fit(); if (lost) toast("Blocks of another size were taken out of the repeat"); return true;
+}
+function newBlock() { unhand(); if (askName(newBlock)) return; let id; commit(() => (id = addBlock())); setTab("blocks"); openBlock(id); toast("New block. Set its size at the top right"); }
+function copyBlock() { unhand(); if (askName(copyBlock)) return; let id; commit(() => (id = addBlock(sceneOf(doc), { w: doc.outline.w, h: doc.outline.h }, (doc.blocks.find((b) => b.id === doc.open).name + " copy").slice(0, 40)))); openBlock(id); toast("This is the copy. The first one is unchanged"); }
 /** The quilt on the board becomes the first block. */
 function blockFromQuilt() {
-  const o = doc.outline; if (o.w > 60 || o.h > 60) return toast("Blocks can be up to 60 in. Make the outline smaller first");
-  unhand(); let id; commit(() => { doc.block = { w: o.w, h: o.h }; const scene = sceneOf(doc); doc.pieces = []; doc.groups = {}; id = addBlock(scene); doc.set.cols = doc.set.rows = 2; fitOutline(); });
-  $("blocks").hidden = false; $("keys").classList.add("shut"); panel(); fit(); toast("Your design is now a block, repeated 2 × 2");
+  const o = doc.outline; if (o.w > MOST / 2 || o.h > MOST / 2) return toast(`Repeating 2 × 2 would pass ${MOST} in. Make the outline smaller first`);
+  unhand(); let id; commit(() => { doc.block = { w: o.w, h: o.h }; const scene = sceneOf(doc); doc.pieces = []; doc.groups = {}; id = addBlock(scene, doc.block, doc.blocks.some((b) => b.name === doc.name) ? undefined : doc.name.slice(0, 40)); doc.set = newSet(id, 2, 2); fitOutline(); });
+  setTab("blocks"); $("blocks").hidden = false; $("keys").classList.add("shut"); panel(); fit(); toast("Your design is now a block, repeated 2 × 2");
 }
 function deleteBlock() {
   unhand(); const id = doc.open, name = doc.blocks.find((b) => b.id === id).name;
   commit(() => {
-    stow(); doc.blocks = doc.blocks.filter((b) => b.id !== id); const t = doc.set; if (!doc.blocks.length) { doc.set = null; return; }
-    if (t.main === id) t.main = doc.blocks[0].id; if (t.other === id) t.other = ""; for (const [k, c] of Object.entries(t.cells)) if (c.b === id) delete t.cells[k]; fitOutline();
-  }); reset(); fit(); toast(`${name} deleted. Undo brings it back`);
+    stow(); doc.blocks = doc.blocks.filter((b) => b.id !== id); for (const scene of [doc, ...doc.blocks]) scene.pieces = scene.pieces.filter((p) => p.block !== id);
+    const t = doc.set; if (!t) return; if (t.main === id) { if (t.on || !doc.blocks.length) { doc.set = null; return; } t.main = doc.blocks[0].id; } cleanSet(t, doc.blocks); fitOutline();
+  }); reset(); $("blocks").hidden = !setOn(); panel(); fit(); toast(`${name} deleted, along with its copies. Undo brings it back`);
 }
 function patchSet(patch) {
-  const next = { ...doc.set, ...patch }, L = layout(next, doc.block.w, doc.block.h); if (!fits(L)) { tooBig(L); return panel(); }
-  const before = JSON.stringify(doc.outline); commit(() => { doc.set = next; fitOutline(); }); if (before !== JSON.stringify(doc.outline)) fit();
+  const next = { ...doc.set, ...patch, cells: { ...(patch.cells || doc.set.cells) } }, lost = cleanSet(next, doc.blocks), L = layout(next, cell(next).w, cell(next).h); if (!fits(L)) { tooBig(L); return panel(); }
+  const before = JSON.stringify(doc.outline); commit(() => { doc.set = next; fitOutline(); }); if (before !== JSON.stringify(doc.outline)) fit(); if (lost) toast("Blocks of another size were taken out of the repeat");
 }
 function patchCell(key, patch) { const c = { ...doc.set.cells[key], ...patch }; for (const k of Object.keys(c)) if (!c[k]) delete c[k]; const cells = { ...doc.set.cells, [key]: c }; if (!Object.keys(c).length) delete cells[key]; patchSet({ cells }); }
-const turnCell = (key, d) => patchCell(key, { rot: mod((doc.set.cells[key]?.rot || 0) + d * (doc.block.w === doc.block.h ? 90 : 180), 360) });
-/** Every loose piece plus every piece in every block copy. */
-const allCount = () => doc.pieces.length + (setOn() ? quiltLayout().cells.reduce((n, q) => n + (blockOf(q.b)?.pieces.length || 0), 0) : 0);
+const turnCell = (key, d) => patchCell(key, { rot: mod((doc.set.cells[key]?.rot || 0) + d * (cell().w === cell().h ? 90 : 180), 360) });
+/** Pieces of fabric, counting what is inside every block. */
+const countIn = (list) => list.reduce((n, p) => n + (p.block ? countIn(blockOf(p.block).pieces) : 1), 0);
+const allCount = () => countIn(doc.pieces) + (setOn() ? quiltLayout().cells.reduce((n, q) => n + (q.b === PLAIN ? 0 : countIn(blockOf(q.b).pieces)), 0) : 0);
+const HOLD = "#999999"; // a placed block has no fabric of its own
+/** Is this slot of a set one of the reflected ones? */
+const twin = (q, slot) => q.mode === "mirror" && slot >= q.n;
+
+/* ---------- tabs ---------- */
+let tab = "paper", paper = "d45", holding = null; // holding: the block last picked, or null for plain rectangles
+const firstSym = (t) => ({ n: t === "paper" ? 8 : 1, mode: "radial", ...CENTER }); let tabSym = {}; // each tab keeps its own symmetry
+function setTab(t) {
+  if (t === tab) return; tabSym[tab] = sym; if (tab === "paper") paper = shape; tab = t; sym = tabSym[t] || firstSym(t); localPivot = !!(sym.cx || sym.cy); parentG = null; shape = t === "paper" ? paper : rectId(...rect);
+}
+function chooseBlock(id) { if (!canPlace(id)) return toast("A block cannot go inside itself"); if (hand?.from) cancelHand(); setTab("blocks"); holding = id; takeBlock(id); panel(); }
+function takeBlock(id, extra) { const b = blockOf(id), rot = hand && isRect(hand.shape) ? hand.rot : 90; take(HOLD, { shape: rectId(b.w, b.h), side: 1, block: id, flip: false, rot, ...extra }); }
 
 /* ---------- hand ---------- */
 function take(fabric, extra = {}) { trash = false; if (hand?.from) cancelHand(); hand = { shape, fabric, rot: hand?.rot ?? 90, side: sideOf(shape), u: Math.random(), v: Math.random(), slot: 0, ...extra }; closePops(); refresh(); }
 function pickUp(p, whole) {
   const before = snapDoc(), q = doc.groups[p.g], set = whole ? groupOf(p) : [p];
   const fabrics = {}; set.forEach((s) => (fabrics[s.slot] = s));
-  hand = { shape: p.shape, fabric: p.fabric, rot: p.rot, side: p.side, u: p.u, v: p.v, a: p.a, slot: whole ? p.slot : 0, from: { before, fabrics: whole ? fabrics : {}, removed: whole ? q.removed : [], n: whole ? q.n : 1, mode: q.mode } };
+  hand = { shape: p.shape, fabric: p.fabric, rot: p.rot, side: p.side, u: p.u, v: p.v, a: p.a, block: p.block, flip: p.flip, slot: whole ? p.slot : 0, from: { before, fabrics: whole ? fabrics : {}, removed: whole ? q.removed : [], n: whole ? q.n : 1, mode: q.mode } };
   sym = whole ? symOf(q) : { n: 1, mode: "radial", ...CENTER };
   localPivot = !!(sym.cx || sym.cy); parentG = null;
   if (!whole) q.removed.push(p.slot);
@@ -154,9 +210,9 @@ function pickUp(p, whole) {
 }
 /** Hold a copy of a piece, cut from the same spot; with `whole` it brings its set's symmetry. */
 function duplicate(p, whole) {
-  const q = doc.groups[p.g]; current = p.fabric; shape = p.shape; if (isRect(shape)) sizeRect(...rectSize(shape));
+  const q = doc.groups[p.g]; if (hand?.from) cancelHand(); setTab(isRect(p.shape) ? "blocks" : "paper"); if (p.block) holding = p.block; else { current = p.fabric; shape = p.shape; holding = null; if (isRect(shape)) sizeRect(...rectSize(shape)); }
   sym = whole ? symOf(q) : { n: 1, mode: "radial", ...CENTER }; localPivot = !!(sym.cx || sym.cy); parentG = null;
-  take(p.fabric, { rot: p.rot, u: p.u, v: p.v, a: p.a, side: p.side, keep: true }); panel();
+  take(p.fabric, { rot: p.rot, u: p.u, v: p.v, a: p.a, side: p.side, shape: p.shape, block: p.block, flip: p.flip, keep: true }); panel();
 }
 function toggleTrash(on = !trash) {
   if (hand?.from) cancelHand();
@@ -173,15 +229,15 @@ function rotate(dir, amount = step || 1) {
 const level = () => (mods.alt ? (mods.ctrl ? "none" : "edge") : "full");
 function aim() {
   ghosts = []; land = null; if (!hand || !mouse.in) return;
-  const [x, y] = world(mouse.x, mouse.y), L = setOn() && quiltLayout(), edge = L && { shape: rectId(L.W, L.H), x: 0, y: 0, rot: 90, side: 1 };
-  const solve = () => snap({ shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: edge ? [...doc.pieces, edge] : doc.pieces, pivot: sym, step, level: level() });
+  const [x, y] = world(mouse.x, mouse.y), L = setOn() && quiltLayout(), o = doc.outline, edges = L ? [{ shape: rectId(L.W, L.H), x: 0, y: 0, rot: 90, side: 1 }] : o.on ? guides(o.w, o.h, o.a || 0) : [];
+  const solve = () => snap({ shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: [...doc.pieces, ...edges], pivot: sym, step, level: level() });
   land = solve();
   const pg = land.parent?.g ?? null;
   if (pg && pg !== parentG) { parentG = pg; if (match && !localPivot && !hand.from && !hand.keep && doc.groups[pg]) { sym = overrides.get(pg) || symOf(doc.groups[pg]); panel(); } }
   const f = hand.from, kept = f && f.n === sym.n && f.mode === sym.mode;
   ghosts = copies({ shape: hand.shape, x: land.x, y: land.y, rot: land.rot, side: hand.side }, sym, kept ? hand.slot : 0)
     .filter((q) => !kept || !f.removed.includes(q.slot))
-    .map((q) => { const o = (kept && f.fabrics[q.slot]) || hand; return { ...q, fabric: o.fabric, u: o.u, v: o.v, a: o.a || 0 }; });
+    .map((q) => { const own = kept && f.fabrics[q.slot], o = own || hand; return { ...q, fabric: o.fabric, u: o.u, v: o.v, a: o.a || 0, ...(hand.block && { block: hand.block, flip: own ? !!own.flip : !!hand.flip !== (twin(sym, q.slot) !== (kept && twin(sym, hand.slot))) }) }; });
   ghosts.forEach((q, i) => { q.dup = doc.pieces.some((p) => same(p, q)); q.bad = !q.dup && (doc.pieces.some((p) => overlaps(p, q)) || ghosts.some((o, j) => j !== i && overlaps(o, q))); });
 }
 function place() {
@@ -190,7 +246,7 @@ function place() {
   const f = hand.from, id = uid(), before = f ? f.before : snapDoc(), kept = f && f.n === sym.n && f.mode === sym.mode;
   undo.push(before); redo = [];
   doc.groups[id] = { ...symOf(sym), removed: [...(kept ? f.removed : []), ...ghosts.filter((q) => q.dup).map((q) => q.slot)] };
-  for (const q of fresh) doc.pieces.push({ id: uid(), g: id, slot: q.slot, shape: q.shape, x: q.x, y: q.y, rot: q.rot, side: q.side, fabric: q.fabric, u: q.u, v: q.v, a: q.a });
+  for (const q of fresh) doc.pieces.push({ id: uid(), g: id, slot: q.slot, shape: q.shape, x: q.x, y: q.y, rot: q.rot, side: q.side, fabric: q.fabric, u: q.u, v: q.v, a: q.a, ...(q.block && { block: q.block, flip: q.flip }) });
   if (f) hand = null; else { hand.rot = land.rot; if (!hand.keep) { hand.u = Math.random(); hand.v = Math.random(); } }
   after();
 }
@@ -218,6 +274,10 @@ function rescale(f, W, centers) {
 const world = (sx, sy) => [(sx - innerWidth / 2) / cam.z + cam.x, (sy - innerHeight / 2) / cam.z + cam.y];
 function path(c, p) { const v = verts(p); c.beginPath(); c.moveTo(...v[0]); for (let i = 1; i < v.length; i++) c.lineTo(...v[i]); c.closePath(); }
 function drawPiece(c, p, alpha = 1) {
+  if (p.block) {
+    const b = blockOf(p.block), m = c.getTransform(); c.save(); c.globalAlpha = alpha; c.translate(p.x, p.y); c.rotate(((p.rot - 90) * Math.PI) / 180); if (p.flip) c.scale(-1, 1);
+    c.imageSmoothingQuality = "high"; c.drawImage(blockPicture(b, Math.hypot(m.a, m.b)), -b.w / 2, -b.h / 2, b.w, b.h); return c.restore();
+  }
   c.save(); c.globalAlpha = alpha; path(c, p);
   if (p.fabric[0] === "#") { c.fillStyle = p.fabric; c.fill(); }
   else {
@@ -250,15 +310,16 @@ function tiled(c, id, width) {
 const cloth = (c, f, width) => (f[0] === "#" ? f : images[f]?.naturalWidth ? tiled(c, f, width || doc.widths[f] || leastWidth(f)) : "#999");
 function drawBg(c, x, y, w, h, s = doc) { c.fillStyle = cloth(c, s.bg, s.bg[0] !== "#" && images[s.bg]?.naturalWidth ? bgWidth(s) : 0); c.fillRect(x, y, w, h); }
 const prints = new Map(); // finished pictures of blocks, redrawn only when a block or the zoom changes
+const lookOf = (b) => [b.w, b.h, sceneOf(b), b.pieces.filter((p) => p.block).map((p) => lookOf(blockOf(p.block)))];
 function blockPicture(b, scale) {
-  const { w, h } = doc.block, k = Math.min(1600 / Math.max(w, h), 2 ** (Math.ceil(Math.log2(Math.max(2, scale)) * 2) / 2)), key = b.id + "@" + Math.round(k * 100), look = JSON.stringify([w, h, k, loaded, doc.side, doc.widths, sceneOf(b)]);
+  const { w, h } = b, k = Math.min(1600 / Math.max(w, h), 2 ** (Math.ceil(Math.log2(Math.max(2, scale)) * 2) / 2)), key = b.id + "@" + Math.round(k * 100), look = JSON.stringify([k, loaded, doc.side, doc.widths, lookOf(b)]);
   const old = prints.get(key); if (old?.look === look) return old.t;
   const t = document.createElement("canvas"); t.width = Math.round(w * k); t.height = Math.round(h * k); const c = t.getContext("2d"); c.scale(t.width / w, t.height / h); c.translate(w / 2, h / 2); c.lineJoin = "round";
   drawBg(c, -w / 2, -h / 2, w, h, b); for (const p of b.pieces) { drawPiece(c, p); c.lineWidth = Math.max(1 / k, 0.02); c.strokeStyle = "rgba(0,0,0,.35)"; path(c, p); c.stroke(); }
   prints.delete(key); if (prints.size > 24) prints.delete(prints.keys().next().value); prints.set(key, { look, t }); return t;
 }
-function drawLayout(c, L, fab, skip) {
-  const { w, h } = doc.block, m = c.getTransform(), scale = Math.hypot(m.a, m.b), e = 0.4 / scale; // a hair of overlap hides joins between copies
+function drawLayout(c, L, fab, skip, { w, h } = cell()) {
+  const m = c.getTransform(), scale = Math.hypot(m.a, m.b), e = 0.4 / scale; // a hair of overlap hides joins between copies
   const box = (x, y, a, b, rot, f) => { c.save(); c.translate(x, y); c.rotate((rot * Math.PI) / 180); c.fillStyle = cloth(c, f); c.fillRect(-a / 2 - e, -b / 2 - e, a + 2 * e, b + 2 * e); c.restore(); };
   for (const t of L.tris) { c.save(); c.beginPath(); t.pts.forEach((p) => c.lineTo(...p)); c.closePath(); c.fillStyle = cloth(c, t.fabric); c.fill(); c.restore(); }
   for (const q of L.cells) {
@@ -269,8 +330,9 @@ function drawLayout(c, L, fab, skip) {
 }
 /** Around an open block: the same quilt setting, with this block in the middle the right way up. */
 function drawNeighbors() {
-  const t = doc.set, on = setKind(t, doc.block.w, doc.block.h) === "point", size = on ? 3 : 5, L = layout({ ...t, cols: size, rows: size, main: doc.open, other: t.other === doc.open ? t.main : t.other, border: 0, cells: {} }, doc.block.w, doc.block.h);
-  g.save(); g.globalAlpha = 0.5; if (on) g.rotate(-Math.PI / 4); drawLayout(g, { ...L, tris: [], rects: L.rects.filter((q) => q.label !== "End filler") }, t.fab, on ? "1,1" : "2,2"); g.restore();
+  const { w, h } = blockOf(doc.open), t = { ...(doc.set || newSet(doc.open)), cells: {} }; if (t.main !== doc.open && t.other !== doc.open) t.other = ""; else if (t.other === doc.open) t.other = t.main; t.main = doc.open; cleanSet(t, doc.blocks);
+  const on = setKind(t, w, h) === "point", size = on ? 3 : 5, L = layout({ ...t, cols: size, rows: size, border: 0 }, w, h);
+  g.save(); g.globalAlpha = 0.5; if (on) g.rotate(-Math.PI / 4); drawLayout(g, { ...L, tris: [], rects: L.rects.filter((q) => q.label !== "End filler") }, t.fab, on ? "1,1" : "2,2", { w, h }); g.restore();
 }
 function drawBinding(c) {
   const b = doc.binding, o = doc.outline; if (!b || doc.open || !o.on) return; const t = b.show;
@@ -289,7 +351,7 @@ function draw() {
   g.setTransform(r, 0, 0, r, 0, 0); g.fillStyle = g.createPattern(felt, "repeat"); g.fillRect(0, 0, W, H);
   g.translate(W / 2, H / 2); g.scale(cam.z, cam.z); g.translate(-cam.x, -cam.y);
   const px = 1 / cam.z, o = doc.outline, [x0, y0] = world(0, 0);
-  if (doc.open && repeats && doc.set) drawNeighbors();
+  if (doc.open && repeats) drawNeighbors();
   if (o.on) turned(g, () => drawBg(g, -o.w / 2, -o.h / 2, o.w, o.h)); else drawBg(g, x0, y0, W * px, H * px);
   g.lineJoin = "round"; if (setOn()) drawLayout(g, quiltLayout(), doc.set.fab);
   for (const p of doc.pieces) { drawPiece(g, p); g.lineWidth = px; g.strokeStyle = "rgba(0,0,0,.45)"; path(g, p); g.stroke(); }
@@ -300,7 +362,7 @@ function draw() {
   const glow = (list) => { for (const [c, w] of [["rgba(0,0,0,.8)", 5], [trash && !menuFor ? "#ff3b2e" : "#f0b445", 2.5]]) for (const p of list) { path(g, p); g.strokeStyle = c; g.lineWidth = w * px; g.stroke(); } };
   if (menuFor) glow(menuWhole ? groupOf(menuFor) : [menuFor]);
   else if (!hand && hover) { const list = mods.shift ? [hover] : groupOf(hover); if (trash) for (const p of list) { path(g, p); g.fillStyle = "rgba(255,40,30,.45)"; g.fill(); } glow(list); }
-  if (setOn()) { const { w, h } = doc.block, key = cellFor || (!hand && !hover && !trash && mouse.in ? cellAt(...world(mouse.x, mouse.y))?.key : null), q = key && quiltLayout().cells.find((c) => c.key === key);
+  if (setOn()) { const { w, h } = cell(), key = cellFor || (!hand && !hover && !trash && mouse.in ? cellAt(...world(mouse.x, mouse.y))?.key : null), q = key && quiltLayout().cells.find((c) => c.key === key);
     if (q) { g.save(); g.translate(q.x, q.y); g.rotate((q.rot * Math.PI) / 180); for (const [c, l] of [["rgba(0,0,0,.8)", 5], ["#f0b445", 2.5]]) { g.strokeStyle = c; g.lineWidth = l * px; g.strokeRect(-w / 2, -h / 2, w, h); } g.restore(); } }
   for (const q of ghosts) { if (q.dup) continue; drawPiece(g, q, 0.82); if (q.bad) flag(q); else { path(g, q); g.lineWidth = 2 * px; g.strokeStyle = "#fff"; g.stroke(); } }
   if (land?.edge) { g.beginPath(); g.moveTo(...land.edge[0]); g.lineTo(...land.edge[1]); g.strokeStyle = "#3dffc0"; g.lineWidth = 4 * px; g.stroke(); }
@@ -321,11 +383,17 @@ function warn() {
 }
 const shapeIcon = (id) => { const q = shapeOf(id), k = 15 / q.r; return `<svg viewBox="-17 -17 34 34"><polygon points="${verts({ shape: id, x: 0, y: 0, rot: 90, side: k }).map((v) => v.map((n) => n.toFixed(1)).join()).join(" ")}"/></svg>`; };
 function panel() {
-  const made = {}; for (const p of doc.pieces) { const k = isRect(p.shape) ? "rect" : p.shape; made[k] = (made[k] || 0) + 1; }
-  $("shapes").innerHTML = [...Object.entries(SHAPES).map(([id, q]) => [id, id, q.name]), ["rect", rectId(...rect), "Rectangle, any size"]].map(([id, real, name]) => `<button class="shape ${id === (isRect(shape) ? "rect" : shape) ? "on" : ""}" data-shape="${id}" title="${name}" aria-label="${name}">${shapeIcon(real)}${made[id] ? `<em>${made[id]}</em>` : ""}</button>`).join("");
-  $("shapeName").textContent = isRect(shape) ? "Rectangle" : shapeOf(shape).name;
-  $("rectField").hidden = !isRect(shape); if (document.activeElement !== $("rectW")) $("rectW").value = rect[0]; if (document.activeElement !== $("rectH")) $("rectH").value = rect[1];
-  const used = {}; for (const p of doc.pieces) used[p.fabric] = (used[p.fabric] || 0) + 1;
+  const made = {}; for (const p of doc.pieces) if (!p.block) { const k = isRect(p.shape) ? "rect" : p.shape; made[k] = (made[k] || 0) + 1; }
+  if (holding && !doc.blocks.some((b) => b.id === holding)) holding = null;
+  const shapeBtn = (id, real, name, on) => `<button class="shape ${on ? "on" : ""}" data-shape="${id}" title="${name}" aria-label="${name}">${shapeIcon(real)}${made[id] ? `<em>${made[id]}</em>` : ""}</button>`;
+  $("shapes").innerHTML = Object.entries(SHAPES).map(([id, q]) => shapeBtn(id, id, q.name, id === shape)).join("");
+  $("built").innerHTML = `<div class="thumb ${isRect(shape) && !holding ? "on" : ""}">${shapeBtn("rect", rectId(...rect), "Rectangle, any size", false)}<span>Rectangle</span></div>${doc.blocks.map((b) => { const n = doc.pieces.filter((p) => p.block === b.id).length, name = esc(b.name); return `<div class="thumb ${holding === b.id ? "on" : ""}"><button data-block="${b.id}" title="Place ${name}, ${b.w} × ${b.h} in" ${canPlace(b.id) ? "" : "disabled"}><canvas width="112" height="112"></canvas>${n ? `<em>${n}</em>` : ""}</button>${b.id === doc.open ? "" : `<button class="edit" data-open="${b.id}" title="Edit ${name}" aria-label="Edit ${name}">✎</button>`}<span>${name}</span></div>`; }).join("")}<div class="thumb"><button data-b="new" title="New block"><i>+</i></button><span>New block</span></div>`;
+  for (const q of $("built").querySelectorAll("[data-block]")) { const b = blockOf(q.dataset.block), k = 112 / Math.max(b.w, b.h); q.firstChild.getContext("2d").drawImage(blockPicture(b, k), (112 - b.w * k) / 2, (112 - b.h * k) / 2, b.w * k, b.h * k); }
+  $("shapes").hidden = tab !== "paper"; $("built").hidden = tab !== "blocks"; for (const b of $("tabs").children) { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); }
+  const heldBlock = tab === "blocks" && holding && blockOf(holding);
+  $("shapeName").textContent = heldBlock ? `${heldBlock.name}, ${+heldBlock.w.toFixed(2)} × ${+heldBlock.h.toFixed(2)} in` : isRect(shape) ? "Rectangle" : shapeOf(shape).name;
+  $("rectField").hidden = tab !== "blocks" || !!holding; if (document.activeElement !== $("rectW")) $("rectW").value = rect[0]; if (document.activeElement !== $("rectH")) $("rectH").value = rect[1];
+  const used = {}; for (const p of doc.pieces) if (!p.block) used[p.fabric] = (used[p.fabric] || 0) + 1;
   const plains = [...new Set([...PLAINS.map((f) => f.id), ...Object.keys(used), current].filter((f) => f[0] === "#"))];
   $("swatches").innerHTML = [...FABRICS.map((f) => f.id), ...plains].map((f) => swatch(f, f === current, used[f] ? `<em>${used[f]}</em>` : "")).join("");
   $("scaleField").hidden = current[0] === "#"; if (current[0] !== "#" && document.activeElement !== $("printWidth")) $("printWidth").value = doc.widths[current] ? +doc.widths[current].toFixed(1) : "";
@@ -350,7 +418,7 @@ function keys() {
     ? [["Click", "Delete the set"], ["Shift Click", "Delete one piece"], ["Ctrl Z", "Undo"], ["T", "Put the delete tool away"]]
     : hand
     ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
-    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["L", "Cut list"], ["B", doc.open ? "Back to the quilt" : "Blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
+    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["L", "Cut list"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
   L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Middle", "Drag to pan"], ["0", "Fit quilt"]);
   $("keyList").innerHTML = L.map(([k, t]) => `<dt>${K(k)}</dt><dd>${t}</dd>`).join("");
   const lv = level(), st = $("status"); st.className = "hud " + (trash ? "trash" : lv);
@@ -364,10 +432,11 @@ const palette = (sel) => `<div class="grid">${[...FABRICS, ...PLAINS].map((f) =>
 
 function pieceMenu(p, x, y) {
   const set = groupOf(p), q = doc.groups[p.g], many = set.length > 1; menuFor = p; if (!many) menuWhole = false;
-  $("menu").innerHTML = `<h3>${shapeOf(p.shape).name}</h3><p>${fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
+  const b = p.block && blockOf(p.block);
+  $("menu").innerHTML = `<h3>${b ? esc(b.name) : shapeOf(p.shape).name}</h3><p>${b ? `Block, ${+b.w.toFixed(2)} × ${+b.h.toFixed(2)} in` : fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
   ${many ? `<div class="seg"><button data-m="whole" class="${menuWhole ? "on" : ""}">Whole set</button><button data-m="one" class="${menuWhole ? "" : "on"}">Just this one</button></div>` : ""}
-  ${isRect(p.shape) ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
-  ${palette(p.fabric)}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${p.fabric[0] === "#" || isRect(p.shape) ? "" : `<button data-m="cut">Cutout</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
+  ${isRect(p.shape) && !b ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
+  ${b ? "" : palette(p.fabric)}<div class="acts">${b ? `<button data-m="edit" class="main">Edit block</button><button data-m="flip">Flip</button>` : isRect(p.shape) ? `<button data-m="build" class="main full">Build as a block</button>` : ""}<button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${p.fabric[0] === "#" || isRect(p.shape) ? "" : `<button data-m="cut">Cutout</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
   openAt($("menu"), x, y); refresh();
 }
 const menuPos = () => [parseFloat($("menu").style.left), parseFloat($("menu").style.top)];
@@ -381,6 +450,9 @@ $("menu").addEventListener("click", (e) => {
     case "pick": return pickUp(p, menuWhole);
     case "copy": return duplicate(p, menuWhole);
     case "cut": return openCut(p, menuWhole);
+    case "edit": return openBlock(p.block);
+    case "build": return buildFrom(targets());
+    case "flip": { const ids = targets().map((q) => q.id); commit(() => doc.pieces.forEach((q) => { if (ids.includes(q.id)) q.flip = !q.flip; })); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos()); }
     case "split": { const l = targets(); commit(() => detach(l)); closePops(); return refresh(); }
     case "del": return removePieces(targets());
   }
@@ -409,48 +481,46 @@ $("bgPop").addEventListener("change", (e) => {
 });
 
 /* ---------- blocks panel ---------- */
-let repeats = true, cellFor = null, role = null;
+let repeats = false, cellFor = null, role = null;
 const esc = (t) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const options = (list, sel) => list.map(([v, t, off]) => `<option value="${v}" ${v === sel ? "selected" : ""} ${off ? "disabled" : ""}>${esc(t)}</option>`).join("");
 const blockNames = () => doc.blocks.map((b) => [b.id, b.name]);
 const roleBtn = (k, name) => `<button data-role="${k}" class="role" title="${name} fabric: ${fabName(doc.set[k])}" aria-label="${name} fabric" style="${chip(doc.set[k])}"></button>`;
 function drawBlocks() {
   if ($("blocks").contains(document.activeElement)) document.activeElement.blur();
-  $("blocksBtn").classList.toggle("on", !$("blocks").hidden); $("blocksVal").textContent = doc.blocks.length || "None"; if ($("blocks").hidden) return;
-  const t = doc.set, kind = t && setKind(t, doc.block.w, doc.block.h), square = doc.block.w === doc.block.h, top = $("blockBody").scrollTop;
+  $("blocksBtn").classList.toggle("on", !$("blocks").hidden); $("blocksVal").textContent = doc.set?.on ? "On" : "Off"; $("blocksTitle").textContent = doc.open ? "Edit block" : "Repeat blocks"; if ($("blocks").hidden) return;
+  const t = doc.set, { w, h: tall } = cell(), kind = t && setKind(t, w, tall), square = w === tall, fit = doc.blocks.filter((b) => b.w === w && b.h === tall), top = $("blockBody").scrollTop;
   const field = (name, inner) => `<label class="field">${name} <span>${inner}</span></label>`, group = (name, inner) => `<div class="field">${name} <span>${inner}</span></div>`, num = (k, max, step = 1, name = "") => `<input type="number" data-set="${k}" min="${step === 1 ? 1 : 0}" max="${max}" step="${step}" value="${t[k]}" aria-label="${name}">`;
-  const thumbs = `<div id="thumbs">${doc.blocks.map((b) => `<button data-open="${b.id}" class="${doc.open === b.id ? "on" : ""}" title="Edit ${esc(b.name)}"><canvas width="112" height="112"></canvas><span>${esc(b.name)}</span></button>`).join("")}<button data-b="new" title="New block"><i>+</i><span>New block</span></button></div>`;
   let h;
   if (doc.open) h = `<input id="blockName" aria-label="Block name" maxlength="40" spellcheck="false" value="${esc(doc.blocks.find((b) => b.id === doc.open).name)}">
     <button data-b="repeats" class="wide"><span>Show repeats around it</span><b>${repeats ? "On" : "Off"}</b></button>
-    <div class="row"><button data-b="copy">Duplicate</button><button data-b="delete" class="danger">Delete</button><button data-b="done" class="main">Back to quilt</button></div>${thumbs}`;
-  else if (!t) h = `<p>Build one block, then repeat it across the quilt. Change the block and every copy changes.</p><div class="row"><button data-b="new" class="main">New block</button>${doc.pieces.length && doc.outline.on && !doc.outline.a ? `<button data-b="from">Use this design as a block</button>` : ""}</div>`;
-  else h = `${thumbs}<button data-b="on" class="wide"><span>Blocks in quilt</span><b>${t.on ? "On" : "Off"}</b></button>${!t.on ? "" : `
+    <div class="row"><button data-b="copy">Duplicate</button><button data-b="delete" class="danger">Delete</button><button data-b="done" class="main">Back to quilt</button></div>`;
+  else if (!doc.blocks.length) h = `<p>Build a block, then repeat it across the quilt. Change the block and every copy changes.</p><div class="row"><button data-b="new" class="main">New block</button>${doc.pieces.length && doc.outline.on && !doc.outline.a ? `<button data-b="from">Use this design as a block</button>` : ""}</div>`;
+  else h = `<button data-b="on" class="wide"><span>Repeat across the quilt</span><b>${t?.on ? "On" : "Off"}</b></button>${!t?.on ? "<p>Fills the quilt with one block. To place blocks by hand, pick them in the Blocks tab instead.</p>" : `
     ${group("Grid", `${num("cols", 20, 1, "Blocks across")} × ${num("rows", 20, 1, "Blocks down")}`)}
     ${field("Setting", `<select data-set="set">${options(Object.entries(SETS).map(([k, n]) => [k, n, k === "point" && !square]), kind)}</select>`)}
     ${field("Turning", `<select data-set="turn">${options(Object.entries(TURNS).map(([k, n]) => [k, n, k === "pinwheel" && !square]), t.turn)}</select>`)}
-    ${doc.blocks.length > 1 ? field("Main block", `<select data-set="main">${options(blockNames(), t.main)}</select>`) : ""}
-    ${field("Every other", `<select data-set="other">${options([["", "Same block"], ...blockNames().filter(([id]) => id !== t.main), [PLAIN, "Plain fabric"]], t.other)}</select>`)}
+    ${doc.blocks.length > 1 ? field("Block", `<select data-set="main">${options(blockNames(), t.main)}</select>`) : ""}
+    ${field("Every other", `<select data-set="other">${options([["", "Same block"], ...fit.filter((b) => b.id !== t.main).map((b) => [b.id, b.name]), [PLAIN, "Plain fabric"]], t.other)}</select>`)}
     ${kind !== "straight" || quiltLayout().cells.some((q) => q.b === PLAIN) ? group(kind === "point" ? "Edge triangles" : kind === "brick" ? "End fillers" : "Plain squares", roleBtn("fab", "Plain")) : ""}
     ${kind === "straight" ? group("Sashing", `${num("sash", 12, 0.5, "Sashing width in inches")} in ${roleBtn("sashFab", "Sashing")}`) + (t.sash ? group("Cornerstones", roleBtn("postFab", "Cornerstone")) : "") : ""}
     ${group("Border", `${num("border", 12, 0.5, "Border width in inches")} in ${roleBtn("borderFab", "Border")}`)}
     ${Object.keys(t.cells).length ? `<button data-b="reset" class="wide"><span>Undo single-block changes</span></button>` : ""}`}`;
   $("blockBody").innerHTML = h; $("blockBody").scrollTop = top;
-  for (const b of $("blockBody").querySelectorAll("[data-open]")) { const c = b.querySelector("canvas"), { w, h } = doc.block, k = 112 / Math.max(w, h); c.getContext("2d").drawImage(blockPicture(blockOf(b.dataset.open), k), (112 - w * k) / 2, (112 - h * k) / 2, w * k, h * k); }
 }
 function toggleBlocks() { if (doc.open) return closeBlock(); closePops(); $("blocks").hidden = !$("blocks").hidden; if (!$("blocks").hidden) $("keys").classList.add("shut"); panel(); fit(); }
 $("blocksBtn").onclick = toggleBlocks; $("blocksShut").onclick = () => { $("blocks").hidden = true; panel(); fit(); };
 $("blocks").addEventListener("click", (e) => {
-  const b = e.target.closest("button"); if (!b) return; if (b.dataset.open) return openBlock(b.dataset.open);
+  const b = e.target.closest("button"); if (!b) return; 
   if (b.dataset.role) return roleMenu(b.dataset.role, b);
   switch (b.dataset.b) {
     case "new": return newBlock(); case "from": return blockFromQuilt(); case "copy": return copyBlock(); case "delete": return deleteBlock(); case "done": return closeBlock();
-    case "repeats": repeats = !repeats; panel(); return refresh();
-    case "on": return patchSet({ on: !doc.set.on }); case "reset": return patchSet({ cells: {} });
+    case "repeats": repeats = !repeats; panel(); return fit();
+    case "on": return repeatBlocks(); case "reset": return patchSet({ cells: {} });
   }
 });
 $("blocks").addEventListener("change", (e) => {
-  if (e.target.id === "blockName") { const name = e.target.value.trim() || "Block"; return commit(() => (doc.blocks.find((b) => b.id === doc.open).name = name)); }
+  if (e.target.id === "blockName") { const wrong = setName(doc.open, e.target.value); if (wrong) { toast(wrong); panel(); } return; }
   const k = e.target.dataset.set; if (!k) return; let v = e.target.value;
   if (k === "cols" || k === "rows") v = Math.min(20, Math.max(1, Math.round(+v) || 1)); if (k === "sash" || k === "border") v = +v > 0 ? Math.min(12, Math.max(0.5, +v)) : 0;
   patchSet({ [k]: v, ...(k === "main" && v === doc.set.other ? { other: "" } : {}) });
@@ -470,7 +540,7 @@ $("rolePop").addEventListener("click", (e) => { const b = e.target.closest("butt
 $("rolePop").addEventListener("change", (e) => { if (e.target.type === "color") return setRole(e.target.value); const k = e.target.dataset.bind; if (k) { commit(() => (doc.binding[k] = +e.target.value)); roleMenu("binding"); } });
 function cellMenu(key, x, y) {
   closePops(); cellFor = key; const q = quiltLayout().cells.find((c) => c.key === key), c = doc.set.cells[key] || {};
-  $("cellPop").innerHTML = `<h3>${q.b === PLAIN ? "Plain fabric" : esc(blockOf(q.b).name)}</h3><p>Changes only this spot in the quilt</p><label class="field">Use <span><select id="cellBlock">${options([["", "As the pattern"], ...blockNames(), [PLAIN, "Plain fabric"]], c.b || "")}</select></span></label>
+  $("cellPop").innerHTML = `<h3>${q.b === PLAIN ? "Plain fabric" : esc(blockOf(q.b).name)}</h3><p>Changes only this spot in the quilt</p><label class="field">Use <span><select id="cellBlock">${options([["", "As the pattern"], ...doc.blocks.filter((b) => b.w === cell().w && b.h === cell().h).map((b) => [b.id, b.name]), [PLAIN, "Plain fabric"]], c.b || "")}</select></span></label>
     <div class="acts"><button data-c="turn">Turn</button><button data-c="flip">Flip</button>${q.b === PLAIN ? "" : `<button data-c="edit">Edit block</button>`}${Object.keys(c).length ? `<button data-c="reset">Reset</button>` : ""}</div>`;
   openAt($("cellPop"), x, y); refresh();
 }
@@ -484,9 +554,13 @@ $("cellPop").addEventListener("click", (e) => {
 });
 $("cellPop").addEventListener("change", (e) => { const key = cellFor; if (key && e.target.id === "cellBlock") { patchCell(key, { b: e.target.value }); cellAgain(key); } });
 
-function choose(f) { current = f; if (hand && !hand.from) hand.fabric = f; else take(f); panel(); refresh(); }
-function chooseShape(id) { shape = id === "rect" ? rectId(...rect) : id; if (hand && !hand.from) { hand.shape = shape; hand.side = sideOf(shape); } else take(current); panel(); refresh(); }
-$("shapes").addEventListener("click", (e) => { const b = e.target.closest("[data-shape]"); if (b) chooseShape(b.dataset.shape); });
+function choose(f) { current = f; holding = null; if (hand && !hand.from && !hand.block) hand.fabric = f; else take(f); panel(); refresh(); }
+function chooseShape(id) { if (hand?.from) cancelHand(); setTab(id === "rect" ? "blocks" : "paper"); holding = null; shape = id === "rect" ? rectId(...rect) : id; if (hand && !hand.block) { hand.shape = shape; hand.side = sideOf(shape); } else take(current); panel(); refresh(); }
+$("parts").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return; const { shape: s, block, open, b: act, tab: t } = b.dataset;
+  if (s) chooseShape(s); else if (block) chooseBlock(block); else if (open) openBlock(open); else if (act === "new") newBlock();
+  else if (t && t !== tab) { unhand(); setTab(t); panel(); refresh(); }
+});
 for (const id of ["rectW", "rectH"]) $(id).addEventListener("change", (e) => {
   if (sizeRect(+$("rectW").value, +$("rectH").value)) chooseShape("rect"); else toast("Rectangles can be 0.5 to 120 inches"); [$("rectW").value, $("rectH").value] = rect; e.target.blur();
 });
@@ -495,8 +569,8 @@ $("plain").addEventListener("change", (e) => choose(e.target.value));
 $("printWidth").addEventListener("change", (e) => { const v = +e.target.value; if (!v || (v >= 0.5 && v <= 60)) commit(() => rescale(current, v)); e.target.blur(); panel(); });
 $("name").addEventListener("change", (e) => { if (hand?.from) cancelHand(); commit(() => (doc.name = e.target.value.trim() || "Untitled")); });
 for (const [i, k] of [["outW", "w"], ["outH", "h"]]) $(i).addEventListener("change", (e) => {
-  const v = Math.min(doc.open ? 60 : MOST, Math.max(4, +e.target.value || (doc.open ? 12 : 24)));
-  if (doc.open) { const size = { ...doc.block, [k]: v }, L = layout(doc.set, size.w, size.h); if (!fits(L)) { tooBig(L); e.target.value = doc.block[k]; return; } commit(() => { doc.block = size; doc.outline[k] = v; fitOutline(); }); fit(); }
+  const v = Math.min(MOST, Math.max(doc.open ? 1 : 4, +e.target.value || (doc.open ? 12 : 24)));
+  if (doc.open) { if (!sizeBlock(doc.open, k === "w" ? v : doc.outline.w, k === "h" ? v : doc.outline.h)) { e.target.value = doc.outline[k]; return; } }
   else commit(() => (doc.outline[k] = v));
   e.target.value = v;
 });
@@ -524,7 +598,7 @@ const cc = $("cutPhoto"), cg = cc.getContext("2d");
 const cutPiece = () => doc.pieces.find((p) => p.id === cut.id);
 const cutSet = () => { const p = cutPiece(); return cut.whole ? groupOf(p).filter((q) => q.fabric === p.fabric && q.shape === p.shape) : [p]; };
 function openCut(p, whole) {
-  closePops();
+  closePops(); if (p.block) return openBlock(p.block);
   if (isRect(p.shape)) { menuWhole = whole; hand = null; return pieceMenu(p, mouse.x + 14, mouse.y - 20); } // big pieces repeat the print, so there is no spot to choose
   if (p.fabric[0] === "#") return toast("Plain colors have no print to position");
   if (!images[p.fabric].naturalWidth) return toast("That fabric photo is still loading");
@@ -624,21 +698,26 @@ const PREFS = "super-flannel-board-cutlist", prefs = { seam: 0.25, stock: "yard"
 try { const p = JSON.parse(localStorage.getItem(PREFS)); if ([0.125, 0.25, 0.375, 0.5].includes(p.seam)) prefs.seam = p.seam; if (Object.hasOwn(STOCK, p.stock)) prefs.stock = p.stock; } catch {}
 const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
 function listData() {
-  const o = doc.outline, t = (-(o.a || 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), { w, h } = doc.block, L = setOn() ? quiltLayout() : null;
+  const o = doc.outline, t = (-(o.a || 0) * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), { w, h } = cell(), L = setOn() ? quiltLayout() : null;
   const over = o.on ? doc.pieces.filter((p) => verts(p).some(([x, y]) => Math.abs(x * c - y * s) > o.w / 2 + 0.01 || Math.abs(x * s + y * c) > o.h / 2 + 0.01)).length : 0;
-  const part = (label, a, b, fabric, raw) => ({ shape: rectId(Math.min(a, b), Math.max(a, b)), side: 1, fabric, label, raw }), all = [...doc.pieces], blockNotes = [], counts = []; let plain = 0;
+  const part = (label, a, b, fabric, raw) => ({ shape: rectId(Math.min(a, b), Math.max(a, b)), side: 1, fabric, label, raw }), all = [], blockNotes = [], tally = new Map(), facts = new Map(); let plain = 0;
+  const use = (id) => {
+    const b = blockOf(id); tally.set(id, (tally.get(id) || 0) + 1); if (!facts.has(id)) facts.set(id, blockFacts(b.pieces, b.w, b.h));
+    gather(b.pieces); if (!facts.get(id).covered) all.push(part("Block background", b.w, b.h, b.bg));
+  }, gather = (list) => { for (const p of list) p.block ? use(p.block) : all.push(p); };
+  gather(doc.pieces); if (L) for (const q of L.cells) if (q.b !== PLAIN) use(q.b);
+  for (const [id, f] of facts) {
+    const { name, pieces } = blockOf(id); if (!f.covered && pieces.length) blockNotes.push(`${esc(name)} has background showing, so it is listed as one full panel with the pieces sewn on top. To sew pieces edge to edge instead, fill the gaps with pieces.`);
+    if (f.bad) blockNotes.push(`${esc(name)} has ${many(f.bad, "overlapping piece")}, still counted.`);
+    if (f.past) blockNotes.push(`${esc(name)} has ${many(f.past, "piece")} reaching past its edge. They are counted whole, to be trimmed after sewing.`);
+  }
+  const counts = doc.blocks.filter((b) => tally.has(b.id)).map((b) => [b.name, tally.get(b.id)]);
   if (L) {
-    for (const b of doc.blocks) {
-      const n = L.cells.filter((q) => q.b === b.id).length; if (!n) continue; const f = blockFacts(b.pieces, w, h); counts.push([b.name, n]);
-      for (let i = 0; i < n; i++) { all.push(...b.pieces); if (!f.covered) all.push(part("Block background", w, h, b.bg)); }
-      if (f.bad) blockNotes.push(`${b.name} has ${many(f.bad, "overlapping piece")}, still counted.`);
-      if (f.past) blockNotes.push(`${b.name} has ${many(f.past, "piece")} reaching past its edge. They are counted whole, to be trimmed after sewing.`);
-    }
     plain = L.cells.filter((q) => q.b === PLAIN).length; for (let i = 0; i < plain; i++) all.push(part("Plain square", w, h, doc.set.fab));
     for (const q of L.rects) all.push(part(q.label, q.w, q.h, q.fabric));
     for (const q of triSquares(L.tris, w, prefs.seam)) for (let i = 0; i < q.n; i++) all.push(part(q.label, q.size, q.size, doc.set.fab, true));
   }
-  const l = cutList(all, prefs.seam, prefs.stock), hidden = L ? o.w <= L.W + 0.01 && o.h <= L.H + 0.01 : doc.open && blockFacts(doc.pieces, w, h).covered;
+  const l = cutList(all, prefs.seam, prefs.stock), hidden = L ? o.w <= L.W + 0.01 && o.h <= L.H + 0.01 : !o.a && blockFacts(doc.pieces, o.w, o.h).covered;
   const notes = [];
   if (bad.size) notes.push(`${many(bad.size, "overlapping piece")} still counted. Fix the red ones first.`);
   if (over) notes.push(`${many(over, "piece")} reach past the outline. They are counted whole, to be trimmed after sewing.`);
@@ -722,16 +801,16 @@ async function picture() {
     if (handle) { await writeTo(handle, blob); toast("Saved " + handle.name); } else { download(blob, slug() + ".png"); toast("Sent to your Downloads folder"); }
   } catch { toast("Could not write that picture"); }
 }
-const reset = () => { sym = { n: 8, mode: "radial", ...CENTER }; localPivot = false; parentG = null; overrides.clear(); };
+const reset = () => { tabSym = {}; sym = firstSym(tab); localPivot = false; parentG = null; overrides.clear(); };
 document.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => {
   const a = b.dataset.act; if (hand?.from && a !== "undo") cancelHand();
-  if (a === "new") { file = null; commit(() => (doc = blank())); hand = null; reset(); closePops(); panel(); fit(); toast("New design. Undo brings the last one back"); }
+  if (a === "new") { file = null; commit(() => (doc = blank())); hand = null; setTab("paper"); reset(); $("blocks").hidden = true; closePops(); panel(); fit(); toast("New design. Undo brings the last one back"); }
   if (a === "open") $("openFile").click();
   if (a === "save") save(); if (a === "saveas") save(true);
   if (a === "image") picture();
   if (a === "undo") travel(undo, redo, "undo"); if (a === "redo") travel(redo, undo, "redo");
 }));
-$("openFile").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { const d = validate(JSON.parse(await f.text())); file = null; commit(() => (doc = d)); hand = null; reset(); panel(); fit(); } catch { toast("That file is not a Super Flannel Board design"); } };
+$("openFile").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { const d = validate(JSON.parse(await f.text())); file = null; commit(() => (doc = d)); hand = null; reset(); $("blocks").hidden = !doc.open; panel(); fit(); } catch { toast("That file is not a Super Flannel Board design"); } };
 
 /* ---------- pointer and keyboard ---------- */
 function fit() { // keep the quilt clear of the panels; narrow windows put it below the Quilt panel
@@ -776,6 +855,7 @@ cv.addEventListener("wheel", (e) => { e.preventDefault(); const [x, y] = world(e
 addEventListener("keydown", (e) => {
   setMods(e); if (e.key === "Alt") e.preventDefault();
   if (e.ctrlKey && !e.altKey && e.code === "KeyS") { e.preventDefault(); if (!e.repeat) save(e.shiftKey); return; }
+  if (!$("nameBox").hidden) { if (e.key === "Escape") closeName(); return; }
   if (!$("list").hidden) { if (e.key === "Escape") closeList(); return; }
   tap = null; if (cut) return cutKeys(e);
   if (e.key === "Escape") { document.activeElement?.blur(); if (popped()) { closePops(); return refresh(); } if (trash) return toggleTrash(false); if (hand) { cancelHand(); panel(); } return; }
@@ -790,7 +870,7 @@ addEventListener("keydown", (e) => {
   else if (c === "KeyC") turnStep(e.shiftKey ? -1 : 1);
   else if (c === "KeyR") flipMode(); else if (c === "KeyF") togglePivot(); else if (c === "KeyM") flipMatch();
   else if (c === "KeyT") toggleTrash(); else if (c === "KeyL") openList(); else if (c === "KeyB") toggleBlocks(); else if (c === "KeyO") outline(); else if (c === "KeyH") $("keys").classList.toggle("shut");
-  else if (c === "KeyD") { take(current); panel(); } else if (c === "Digit0") fit();
+  else if (c === "KeyD") { if (tab === "blocks" && holding && canPlace(holding)) takeBlock(holding); else take(current); panel(); } else if (c === "Digit0") fit();
   else if (k === "delete" || k === "backspace") {
     if (hand?.from) { undo.push(hand.from.before); redo = []; hand = null; after(); }
     else if (hand) { hand = null; panel(); refresh(); }
@@ -805,8 +885,8 @@ addEventListener("resize", () => { refresh(); drawCut(); });
 try { const s = localStorage.getItem(KEY); if (s) doc = validate(JSON.parse(s)); } catch { localStorage.setItem(KEY + "-unreadable", localStorage.getItem(KEY) || ""); toast("The last design could not be read. A copy was kept."); }
 $("file").title = "Version " + VERSION;
 if (innerWidth <= 1000) $("keys").classList.add("shut");
-if (doc.open) { $("blocks").hidden = false; $("keys").classList.add("shut"); }
-after(); fit(); if (!allCount()) { take(current); panel(); }
+if (doc.open) { repeats = !!doc.set?.on; $("blocks").hidden = false; $("keys").classList.add("shut"); }
+after(); fit(); if (!allCount() && !doc.blocks.length) { take(current); panel(); }
 
 if ("serviceWorker" in navigator) {
   let had = !!navigator.serviceWorker.controller;
