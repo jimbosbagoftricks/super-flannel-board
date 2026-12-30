@@ -4,7 +4,7 @@ import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCop
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.26.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.27.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -95,7 +95,26 @@ function turnStep(d) { step = STEPS[mod(STEPS.indexOf(step) + d, STEPS.length)];
 const RECT = "super-flannel-board-rectangle"; let rect = [18, 32]; // width, height for the next one
 try { const d = rectSize(rectId(...JSON.parse(localStorage.getItem(RECT)))); if (d) rect = d; } catch {}
 function sizeRect(w, h) { const d = rectSize(rectId(w, h)); if (!d) return false; rect = d; try { localStorage.setItem(RECT, JSON.stringify(d)); } catch {} return true; }
-const sideOf = (id) => (sized(id) ? 1 : doc.side), tabOf = (id) => (isRect(id) ? "blocks" : isPoly(id) ? "shapes" : "paper");
+/* ---------- paper piece size ---------- */
+// Sizes follow the papers sold in shops: the length of the side a shape has most of. A kite goes by the hexagon six of them make.
+const SIDE = "super-flannel-board-side", SIDES = [0.5, 0.75, 1, 1.5, 2, 3, 4], okSide = (n) => n >= 0.25 && n <= 12; let paperSide = 2;
+try { const n = +localStorage.getItem(SIDE); if (okSide(n)) paperSide = n; } catch {}
+function setSide(n) { paperSide = n; try { localStorage.setItem(SIDE, n); } catch {} }
+function chooseSide(n) { if (!okSide(n)) { toast("Paper pieces can be 1/4 to 12 inches"); return panel(); } setSide(n); if (hand?.from) cancelHand(); if (hand && !hand.block && !hand.crew && !sized(hand.shape)) hand.side = n; panel(); refresh(); }
+/** What a size means for a shape, in words. */
+function sidesText(id, side) {
+  const v = shapeOf(id).v, all = v.map((a, i) => { const b = v[(i + 1) % v.length]; return Math.hypot(a[0] - b[0], a[1] - b[1]) * side; }).sort((a, b) => a - b), lo = all[0], hi = all.at(-1), n = all.filter((l) => l - lo < 1e-6).length;
+  return id === "kite" ? `Six make a ${long(side)} in hexagon. Sides ${long(lo)} and ${long(hi)} in` : hi - lo < 1e-6 ? `Every side ${long(side)} in` : `${["", "", "Two", "Three"][n]} sides ${long(lo)} in, long side ${long(hi)} in`;
+}
+/** Make paper pieces another size. A whole set grows or shrinks around its center, a single piece around its middle. */
+function resizePaper(list, side) {
+  if (!okSide(side)) return toast("Paper pieces can be 1/4 to 12 inches"); const ids = new Set(list.filter((p) => !p.block && !sized(p.shape)).map((p) => p.id));
+  commit(() => { for (const p of doc.pieces) if (ids.has(p.id)) {
+    const q = doc.groups[p.g], k = side / p.side, print = p.fabric[0] !== "#", at = print && cutCenter(p, ...photoOf(p)); if (ops(q).length > 1 && doc.pieces.every((o) => o.g !== p.g || ids.has(o.id))) { p.x = q.cx + (p.x - q.cx) * k; p.y = q.cy + (p.y - q.cy) * k; }
+    p.side = side; if (print) centerCut(p, ...photoOf(p), ...at);
+  } });
+}
+const sideOf = (id) => (sized(id) ? 1 : paperSide), tabOf = (id) => (isRect(id) ? "blocks" : isPoly(id) ? "shapes" : "paper");
 
 /* ---------- blocks ---------- */
 // While a block is open, its pieces are doc.pieces and the quilt waits in doc.home,
@@ -250,7 +269,7 @@ function pickUp(p, whole) {
 }
 /** Hold a copy of a piece, cut from the same spot; with `whole` it brings its set's symmetry. */
 function duplicate(p, whole) {
-  const q = doc.groups[p.g]; if (hand?.from) cancelHand(); setTab(tabOf(p.shape)); if (p.block) holding = p.block; else { current = p.fabric; shape = p.shape; holding = null; if (isRect(shape)) sizeRect(...rectSize(shape)); }
+  const q = doc.groups[p.g]; if (hand?.from) cancelHand(); setTab(tabOf(p.shape)); if (p.block) holding = p.block; else { current = p.fabric; shape = p.shape; holding = null; if (isRect(shape)) sizeRect(...rectSize(shape)); else if (!sized(shape)) setSide(p.side); }
   sym = whole ? symOf(q) : { n: 1, mode: "radial", ...CENTER }; localPivot = !!(sym.cx || sym.cy); parentG = null;
   take(p.fabric, { rot: p.rot, u: p.u, v: p.v, a: p.a, side: p.side, shape: p.shape, block: p.block, flip: p.flip, keep: true }); panel();
 }
@@ -297,7 +316,7 @@ function shuffle(list = doc.pieces) {
   if (hand?.from) { cancelHand(); if (list !== doc.pieces) list = doc.pieces; }
   const ids = new Set(list.filter((p) => p.fabric[0] !== "#" && !isRect(p.shape) && images[p.fabric].naturalWidth && onPhoto(p)).map((p) => p.id));
   if (!ids.size) return toast(doc.pieces.some((p) => p.block) ? "Open a block to shuffle the pieces inside it" : "No pieces here are cut from a print");
-  commit(() => { const mine = doc.pieces.filter((p) => ids.has(p.id)); for (const f of new Set(mine.map((p) => p.fabric))) for (const big of [false, true]) { const set = mine.filter((p) => p.fabric === f && isPoly(p.shape) === big); if (set.length) scatter(set, ...photoOf(set[0])).forEach((c, i) => Object.assign(set[i], c)); } });
+  commit(() => { const mine = doc.pieces.filter((p) => ids.has(p.id)); for (const f of new Set(mine.map((p) => p.fabric))) for (const kind of new Set(mine.map((p) => isPoly(p.shape) + "|" + p.side))) { const set = mine.filter((p) => p.fabric === f && isPoly(p.shape) + "|" + p.side === kind); if (set.length) scatter(set, ...photoOf(set[0])).forEach((c, i) => Object.assign(set[i], c)); } });
   toast(`Shuffled ${ids.size === 1 ? "1 cutout" : ids.size + " cutouts"}. Undo brings them back`);
 }
 // Jobs for the whole board, done once in a while: no keys, just this menu.
@@ -367,7 +386,8 @@ const LARGEST = 0.01, inches = (id) => doc.widths[id] || LARGEST;
 /** Real size of a fabric photo in inches. */
 const photo = (f, W = inches(f)) => [W, (W * (images[f].naturalHeight || 1)) / (images[f].naturalWidth || 1)];
 /** Drawn shapes show prints at real size, like rectangles; paper pieces use the largest outline a photo supports. */
-const photoOf = (p) => photo(p.fabric, isPoly(p.shape) ? bigWidth(p.fabric) : inches(p.fabric));
+/** Paper pieces under 2 inches show a print at the scale a 2 inch piece does, so small and large ones of one fabric match. */
+const photoOf = (p, W = doc.widths[p.fabric]) => photo(p.fabric, W || (isPoly(p.shape) ? actual(p.fabric) : p.side < 2 && !sized(p.shape) ? cutOf({ shape: p.shape, side: 2, x: 0, y: 0, a: p.a }, ...photo(p.fabric, LARGEST)).W : LARGEST));
 /** False for a drawn shape too big for its photo: the print repeats across it, so there is no spot to choose. */
 const onPhoto = (p) => { if (!isPoly(p.shape)) return true; const [W] = photoOf(p); return cutOf(p, ...photoOf(p)).W <= W + 1e-6; };
 const turn0 = (id) => (isPoly(id) ? 90 : 0); // keeps a print upright on a drawn shape
@@ -699,6 +719,7 @@ function panel() {
   drawMine(made); const shapesOnly = tab === "shapes" && !picking; $("mine").hidden = !shapesOnly; $("look").hidden = !shapesOnly; $("pickBack").hidden = !picking; for (const id of ["fabTitle", "swatches", "plainField"]) $(id).hidden = shapesOnly; $("shapes").hidden = tab !== "paper"; $("built").hidden = tab !== "blocks"; for (const b of $("tabs").children) { b.classList.toggle("on", b.dataset.tab === tab); b.setAttribute("aria-selected", b.dataset.tab === tab); }
   const heldBlock = tab === "blocks" && holding && blockOf(holding);
   $("shapeName").textContent = heldBlock ? `${heldBlock.name}, ${+heldBlock.w.toFixed(2)} × ${+heldBlock.h.toFixed(2)} in` : isRect(shape) ? "Rectangle" : tab === "shapes" && !isPoly(shape) ? "My shapes" : titleOf(shape);
+  $("sizeField").hidden = tab !== "paper"; if (tab === "paper") { $("sizePicks").innerHTML = SIDES.map((n) => `<button data-side="${n}" class="${n === paperSide ? "on" : ""}" aria-label="${frac(n)} inch">${{ 0.5: "½", 0.75: "¾", 1.5: "1½" }[n] || n}</button>`).join(""); if (document.activeElement !== $("sizeType")) $("sizeType").value = long(paperSide); $("sizeNote").textContent = sized(shape) ? "" : sidesText(shape, paperSide); }
   $("rectField").hidden = tab !== "blocks" || !!holding; if (document.activeElement !== $("rectW")) $("rectW").value = rect[0]; if (document.activeElement !== $("rectH")) $("rectH").value = rect[1];
   const used = {}; for (const p of doc.pieces) if (!p.block) used[p.fabric] = (used[p.fabric] || 0) + 1;
   const plains = [...new Set([...PLAINS.map((f) => f.id), ...Object.keys(used), current].filter((f) => f[0] === "#"))];
@@ -750,6 +771,7 @@ function pieceMenu(p, x, y) {
   $("menu").innerHTML = `<h3>${b ? esc(b.name) : esc(titleOf(p.shape))}</h3><p>${b ? `Block, ${+b.w.toFixed(2)} × ${+b.h.toFixed(2)} in` : fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
   ${many ? `<div class="seg"><button data-m="whole" class="${menuWhole ? "on" : ""}">Whole set</button><button data-m="one" class="${menuWhole ? "" : "on"}">Just this one</button></div>` : ""}
   ${isRect(p.shape) && !b ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
+  ${!b && !sized(p.shape) ? `<label class="field">Size <span><input data-paper value="${long(p.side)}" maxlength="8" autocomplete="off" aria-label="Size in inches"> in</span></label>` : ""}
   ${b ? "" : palette(p.fabric)}<div class="acts">${b ? `<button data-m="edit" class="main full">Edit block</button>` : isRect(p.shape) ? `<button data-m="build" class="main full">Build as a block</button>` : isPoly(p.shape) ? `<button data-m="corners">Edit shape</button>${saved(p.shape) ? "" : `<button data-m="keep">Save shape</button>`}` : ""}<button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${p.fabric[0] === "#" || isRect(p.shape) || !onPhoto(p) ? "" : `<button data-m="cut">Cutout</button><button data-m="shuffle">Shuffle cutout${menuWhole ? "s" : ""}</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
   openAt($("menu"), x, y); refresh();
 }
@@ -776,6 +798,7 @@ $("menu").addEventListener("click", (e) => {
   }
 });
 $("menu").addEventListener("change", (e) => {
+  if (e.target.dataset.paper !== undefined) { const id = menuFor.id; resizePaper(targets(), readInches(e.target.value)); return pieceMenu(doc.pieces.find((p) => p.id === id), ...menuPos()); }
   if (e.target.dataset.size) {
     const id = rectId(...[...$("menu").querySelectorAll("[data-size]")].map((q) => +q.value)), keep = menuFor.id, ids = targets().filter((p) => isRect(p.shape)).map((p) => p.id);
     if (!rectSize(id)) toast("Rectangles can be 0.5 to 120 inches"); else commit(() => doc.pieces.forEach((p) => { if (ids.includes(p.id)) p.shape = id; }));
@@ -881,6 +904,9 @@ $("parts").addEventListener("click", (e) => {
   if (s) chooseShape(s); else if (block) chooseBlock(block); else if (open) openBlock(open); else if (act === "new") newBlock();
   else if (t && t !== tab) { unhand(); setTab(t); panel(); refresh(); }
 });
+$("sizePicks").addEventListener("click", (e) => { const b = e.target.closest("[data-side]"); if (b) chooseSide(+b.dataset.side); });
+$("sizeType").addEventListener("change", (e) => { const n = readInches(e.target.value); e.target.blur(); chooseSide(n); });
+$("sizeType").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
 for (const id of ["rectW", "rectH"]) $(id).addEventListener("change", (e) => {
   if (sizeRect(+$("rectW").value, +$("rectH").value)) chooseShape("rect"); else toast("Rectangles can be 0.5 to 120 inches"); [$("rectW").value, $("rectH").value] = rect; e.target.blur();
 });
@@ -1000,7 +1026,7 @@ $("cutAngle").addEventListener("change", (e) => { if (cut && Number.isFinite(+e.
 $("cutWhole").onclick = () => { cut.whole = true; moveCut(...cutCenter(cutPiece(), ...photoOf(cutPiece()))); };
 $("cutOne").onclick = () => { // the others go back to where they were when this opened
   const old = JSON.parse(cut.before).pieces; cut.whole = false;
-  for (const p of groupOf(cutPiece())) if (p.id !== cut.id && p.fabric === cut.fabric) { const o = old.find((q) => q.id === p.id), W = JSON.parse(cut.before).widths[cut.fabric]; p.a = o.a || 0; const f = cutCenter(o, ...photo(cut.fabric, W || (isPoly(o.shape) ? actual(cut.fabric) : LARGEST))); centerCut(p, ...photoOf(p), ...f); cut.centers.set(p.id, f); }
+  for (const p of groupOf(cutPiece())) if (p.id !== cut.id && p.fabric === cut.fabric) { const o = old.find((q) => q.id === p.id), W = JSON.parse(cut.before).widths[cut.fabric]; p.a = o.a || 0; const f = cutCenter(o, ...photoOf(o, W || 0)); centerCut(p, ...photoOf(p), ...f); cut.centers.set(p.id, f); }
   drawCut(); refresh();
 };
 $("cutDone").onclick = () => closeCut(true); $("cutCancel").onclick = () => closeCut(false);
@@ -1049,7 +1075,7 @@ function listData() {
   return { ...l, notes, counts, bind, total: allCount(), any: all.length > 0, hidden, title: doc.open ? `${blockOf(doc.open).name}, one block` : doc.name, back: o.on && !hidden ? backing(o.w, o.h, prefs.seam) : null };
 }
 const buy = (f) => [f.quarters && many(f.quarters, "fat quarter"), f.yards && `${frac(f.yards)} yd`].filter(Boolean).join(" + ") || "See cut";
-const partName = (q, l) => q.label || (isPoly(q.shape) ? templateName(q.shape, l) : shapeOf(q.shape).name) + (q.back ? ` (${q.n - q.back} as drawn, ${q.back} reversed)` : "");
+const partName = (q, l) => q.label || (isPoly(q.shape) ? templateName(q.shape, l) : shapeOf(q.shape).name + (sized(q.shape) ? "" : `, ${long(q.side)} in`)) + (q.back ? ` (${q.n - q.back} as drawn, ${q.back} reversed)` : "");
 const templateName = (id, l) => saved(id)?.name || "Shape " + String.fromCharCode(65 + (l.templates.findIndex((t) => t.shape === id) % 26));
 /** 4.5 -> 4 1/2, but 2.83 stays a decimal because no eighth is close enough. */
 const long = (n) => (Math.abs(n * 8 - Math.round(n * 8)) < 0.04 ? frac(n) : n.toFixed(2));
@@ -1074,13 +1100,13 @@ function drawList() {
     ${l.bind ? `<h4>Binding</h4><p><i class="chip" style="${chip(doc.binding.fabric)}"></i> ${bindText(l.bind)}. Not included in the amounts above.</p>` : ""}
     ${l.counts.length ? `<h4>Blocks to make</h4><p>${l.counts.map(([n, k]) => `<b>${k}</b> ${esc(n)}`).join("<br>")}</p>` : ""}
     ${l.templates.length ? `<h4>Templates for drawn shapes</h4><p>Cut on the solid line, sew on the dashed line. Lengths are finished inches along the dashed line. These pictures are not full size.</p><div class="templates">${l.templates.map((t) => `<figure>${templatePicture(t)}<figcaption><b>${esc(templateName(t.shape, l))}</b>: ${t.back ? `cut ${t.n - t.back}, and ${t.back} reversed` : `cut ${t.n}`}<br>${frac(t.w)} × ${frac(t.h)} in with seams</figcaption></figure>`).join("")}</div>` : ""}
-    ${l.papers.length ? `<h4>Paper templates</h4><p>Finished size, no seam allowance.<br>${l.papers.map((p) => `<b>${p.n}</b> ${shapeOf(p.shape).name}, ${p.side} in${p.shape === "kite" ? " (six make a hexagon)" : ""}`).join("<br>")}</p>` : ""}
+    ${l.papers.length ? `<h4>Paper templates</h4><p>Finished size, no seam allowance.<br>${l.papers.map((p) => `<b>${p.n}</b> ${shapeOf(p.shape).name}, ${long(p.side)} in${p.shape === "kite" ? " (six make a hexagon)" : ""}`).join("<br>")}</p>` : ""}
     <h4>Notes</h4><ul>${l.notes.map((n) => `<li>${n}</li>`).join("")}</ul>`;
 }
 function listText() {
   const l = listData(), b = l.back;
   return [`${l.title} cut list`, `${l.total} pieces. Cut sizes include ${frac(prefs.seam)} in seam allowance on all sides.`, "", ...l.fabrics.flatMap((f) => [`${fabName(f.fabric)}: ${buy(f)}`, ...f.rows.map((q) => `  ${q.n} ${partName(q, l)}: ${q.cut ? `cut ${q.cut.map(frac).join(" x ")} in each. ` : ""}${how(q)}`)]),
-    ...(b ? ["", `Background, ${fabName(doc.bg)}: ${frac(b.w)} x ${frac(b.h)} in${b.panels > 1 ? ` from ${b.panels} joined panels` : ""}, ${frac(b.yards)} yd`] : []), ...(l.bind ? ["", `Binding, ${bindText(l.bind)}`] : []), ...(l.counts.length ? ["", "Blocks to make:", ...l.counts.map(([n, k]) => `  ${k} ${n}`)] : []), ...(l.templates.length ? ["", "Templates for drawn shapes (size with seams):", ...l.templates.map((t) => `  ${templateName(t.shape, l)}: ${frac(t.w)} x ${frac(t.h)} in, cut ${t.n - t.back}${t.back ? `, and ${t.back} reversed` : ""}`)] : []), ...(l.papers.length ? ["", "Paper templates (finished size, no seam allowance):"] : []), ...l.papers.map((p) => `  ${p.n} ${shapeOf(p.shape).name}, ${p.side} in`), "", ...l.notes].join("\n");
+    ...(b ? ["", `Background, ${fabName(doc.bg)}: ${frac(b.w)} x ${frac(b.h)} in${b.panels > 1 ? ` from ${b.panels} joined panels` : ""}, ${frac(b.yards)} yd`] : []), ...(l.bind ? ["", `Binding, ${bindText(l.bind)}`] : []), ...(l.counts.length ? ["", "Blocks to make:", ...l.counts.map(([n, k]) => `  ${k} ${n}`)] : []), ...(l.templates.length ? ["", "Templates for drawn shapes (size with seams):", ...l.templates.map((t) => `  ${templateName(t.shape, l)}: ${frac(t.w)} x ${frac(t.h)} in, cut ${t.n - t.back}${t.back ? `, and ${t.back} reversed` : ""}`)] : []), ...(l.papers.length ? ["", "Paper templates (finished size, no seam allowance):"] : []), ...l.papers.map((p) => `  ${p.n} ${shapeOf(p.shape).name}, ${long(p.side)} in`), "", ...l.notes].join("\n");
 }
 $("listClose").onclick = closeList;
 for (const [id, k] of [["listSeam", "seam"], ["listStock", "stock"]]) $(id).addEventListener("change", (e) => { prefs[k] = k === "seam" ? +e.target.value : e.target.value; try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} drawList(); });

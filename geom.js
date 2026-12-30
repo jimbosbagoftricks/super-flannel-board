@@ -129,7 +129,7 @@ export function contains(p, x, y) {
 
 /** How far snapping reaches: like a paper piece with the same edges, further for big pieces. */
 function reachOf(shape, side) {
-  const me = shapeOf(shape), size = rectSize(shape) || (isPoly(shape) ? [me.box.w, me.box.h] : null); if (!size) return side;
+  const me = shapeOf(shape), size = rectSize(shape) || (isPoly(shape) ? [me.box.w, me.box.h] : null); if (!size) return Math.min(3, side);
   const edge = me.v.reduce((s, [x, y], i) => { const [a, b] = me.v[(i + 1) % me.v.length]; return s + Math.hypot(a - x, b - y); }, 0) / me.v.length;
   return Math.max(0.5, Math.min(2, edge), Math.min(4, Math.min(...size) / 3));
 }
