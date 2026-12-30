@@ -4,7 +4,7 @@ import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCop
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.28.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.29.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -283,16 +283,19 @@ function rotate(dir, amount = step || 1) {
   const joined = land && land.kind !== "free" && land.parent;
   let r = joined ? land.rot : hand.rot;
   if (step && !joined && Math.abs(r / step - Math.round(r / step)) > 1e-6) r = (dir > 0 ? Math.floor(r / step) : Math.ceil(r / step)) * step;
+  if (land && mouse.in && !hand.turned) { const [x, y] = world(mouse.x, mouse.y); hand.turned = { mx: mouse.x, my: mouse.y, dx: land.x - x, dy: land.y - y }; }
   hand.rot = mod(r + dir * amount, 360); refresh();
 }
 const level = () => (mods.alt ? (mods.ctrl ? "none" : "edge") : "full");
 function aim() {
   ghosts = []; land = null; if (!hand || !mouse.in) return;
-  const [x, y] = world(mouse.x, mouse.y), L = setOn() && quiltLayout(), o = doc.outline, edges = L ? [{ shape: rectId(L.W, L.H), x: 0, y: 0, rot: 90, side: 1 }] : o.on ? guides(o.w, o.h, o.a || 0) : [];
+  // a turned piece stays where it sat, with the symmetry it had, until the cursor moves on
+  if (hand.turned && Math.hypot(mouse.x - hand.turned.mx, mouse.y - hand.turned.my) > 40) hand.turned = null;
+  const { dx = 0, dy = 0 } = hand.turned || {}, [wx, wy] = world(mouse.x, mouse.y), x = wx + dx, y = wy + dy, L = setOn() && quiltLayout(), o = doc.outline, edges = L ? [{ shape: rectId(L.W, L.H), x: 0, y: 0, rot: 90, side: 1 }] : o.on ? guides(o.w, o.h, o.a || 0) : [];
   const solve = () => (hand.crew ? snapGroup : snap)({ ...(hand.crew && { list: hand.crew.list, lead: hand.crew.lead }), shape: hand.shape, x, y, rot: hand.rot, side: hand.side, pieces: [...doc.pieces, ...edges], pivot: sym, step, level: level(), grid: snapGrid() });
   land = solve();
   const pg = land.parent?.g ?? null;
-  if (pg && pg !== parentG) { parentG = pg; if (match && !localPivot && !hand.from && !hand.keep && doc.groups[pg]) { sym = overrides.get(pg) || symOf(doc.groups[pg]); panel(); } }
+  if (pg && pg !== parentG) { parentG = pg; if (match && !hand.turned && !localPivot && !hand.from && !hand.keep && doc.groups[pg]) { sym = overrides.get(pg) || symOf(doc.groups[pg]); panel(); } }
   if (hand.crew) ghosts = crewGhosts();
   const f = hand.from, kept = f && f.n === sym.n && f.mode === sym.mode;
   if (!hand.crew) ghosts = copies({ shape: hand.shape, x: land.x, y: land.y, rot: land.rot, side: hand.side }, sym, kept ? hand.slot : 0)
