@@ -1,5 +1,5 @@
 // CACHE_NAME is bumped by ./publish so open copies show "Update available".
-const CACHE_NAME = "super-flannel-board-0.24.1";
+const CACHE_NAME = "super-flannel-board-0.25.0";
 const FABRICS = ["dragon-oak","scales","dragons-cream","dragons-red","songlines","waterholes","ridges","star-dreaming","purple-paths","leaves"];
 const SHELL = ["./index.html", "./styles.css", "./app.js", "./geom.js", "./poly.js", "./draw.js", "./cutlist.js", "./blocks.js", "./fabrics.js", "./manifest.webmanifest", "./icons/icon.svg", "./icons/icon-192.png", "./icons/icon-512.png", ...FABRICS.map((f) => `./fabrics/${f}.jpg`)];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" }))))));

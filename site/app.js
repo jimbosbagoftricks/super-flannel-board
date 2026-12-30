@@ -4,7 +4,7 @@ import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCop
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.24.1", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.25.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -31,8 +31,9 @@ function commit(fn) { if (hand?.from) cancelHand(); undo.push(snapDoc()); if (un
 function travel(from, to, word) {
   turnedAt = 0; if (tool && word === "undo" && penBack()) return;
   if (hand?.from) return cancelHand();
+  const step = tool === "edit" && word === "undo" && edit.past.length; if (step) { if (!editBack()) { panel(); return refresh(); } } else if (tool === "edit") setTool(null);
   if (!from.length) return toast("Nothing to " + word);
-  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); doc = JSON.parse(from.pop()); closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
+  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); doc = JSON.parse(from.pop()); closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (!step) followBoard(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
 }
 let lost = 0; // pieces the last design read had to leave out
 function validate(d) { // repairs what it can: one bad piece must never cost the whole design
@@ -310,6 +311,45 @@ $("toolsBtn").onclick = () => {
   openAt($("toolsPop"), r.left - 246, r.top - 20);
 };
 $("toolsPop").addEventListener("click", (e) => { const b = e.target.closest("[data-tool]"); if (b) { closePops(); TOOLS[b.dataset.tool][2](); } });
+/* Mirroring is always as seen on screen: "x" swaps left and right, "y" swaps top and bottom. */
+/** One piece mirrored across the line through cx, cy. Its print is never reversed, and stays the same way up on rectangles and drawn shapes. */
+function mirrorPiece(p, axis, cx, cy) {
+  const q = { ...p, x: axis === "x" ? 2 * cx - p.x : p.x, y: axis === "y" ? 2 * cy - p.y : p.y, rot: mod(axis === "x" ? 180 - p.rot : -p.rot, 360) };
+  if (p.block) q.flip = !p.flip; else if (isPoly(p.shape)) { q.shape = mirrored(p.shape); q.a = mod(q.rot - p.rot + (p.a || 0), 360); } else if (isRect(p.shape) && Math.abs(mod(q.rot - p.rot + 180, 360) - 180) > 90) q.rot = mod(q.rot + 180, 360);
+  return q;
+}
+/** A whole set mirrored, still a set: { set, list }, or null when its copies no longer follow its symmetry. */
+function mirrorSet(q, list, axis, cx, cy) {
+  const out = list.map((p) => mirrorPiece(p, axis, cx, cy)), set = { ...q, cx: axis === "x" ? 2 * cx - q.cx : q.cx, cy: axis === "y" ? 2 * cy - q.cy : q.cy }; if (q.n === 1 && q.mode === "radial") return { set, list: out };
+  const all = copies(out[0], set); for (const p of out) { const c = all.find((c) => same(c, p)); if (!c) return null; p.slot = c.slot; }
+  return { set: { ...set, removed: all.map((c) => c.slot).filter((k) => !out.some((p) => p.slot === k)) }, list: out };
+}
+function mirrorBoard(list, axis) {
+  if (!list.length) return toast("Point at a piece or select some to mirror"); const ids = new Set(list.map((p) => p.id)), g0 = doc.groups[list[0].g], round = list.every((p) => p.g === list[0].g) && groupOf(list[0]).length === list.length && ops(g0).length > 1;
+  const V = list.flatMap(verts), mid = (i) => (Math.min(...V.map((v) => v[i])) + Math.max(...V.map((v) => v[i]))) / 2, [cx, cy] = round ? [g0.cx, g0.cy] : [mid(0), mid(1)], was = list.map((p) => ({ ...p })); // a set turns over about its own center
+  commit(() => {
+    for (const g of new Set(list.map((p) => p.g))) {
+      const own = doc.pieces.filter((p) => p.g === g), part = own.filter((p) => ids.has(p.id)), done = part.length === own.length && mirrorSet(doc.groups[g], own, axis, cx, cy);
+      if (done) { doc.groups[g] = done.set; done.list.forEach((q, i) => Object.assign(own[i], q)); } else { detach(part); for (const p of part) Object.assign(p, mirrorPiece(p, axis, cx, cy)); }
+    }
+  });
+  if (!list.some((p) => p.block) && was.every((p) => doc.pieces.some((q) => ids.has(q.id) && q.fabric === p.fabric && same(p, q)))) toast(`${list.length > 1 ? "These look" : "This looks"} the same mirrored that way`);
+}
+function mirrorHand(axis) {
+  const f = hand.from, joined = land && land.kind !== "free" && land.parent, rot = joined ? land.rot : hand.rot;
+  if (hand.crew) {
+    const { list, lead, sets } = hand.crew, turn = rot - lead.rot, next = mirrorPiece(lead, axis, lead.x, lead.y), out = [], q2 = {};
+    for (const g of new Set(list.map((p) => p.g))) { const own = list.filter((p) => p.g === g), done = sets[g].whole && mirrorSet(sets[g], own, axis, lead.x, lead.y); q2[g] = done ? done.set : { ...sets[g], whole: false }; out.push(...(done ? done.list : own.map((p) => mirrorPiece(p, axis, lead.x, lead.y)))); }
+    hand.crew = { list: out, lead: next, sets: q2 }; Object.assign(hand, { shape: next.shape, rot: mod(next.rot - turn, 360), a: next.a || 0 });
+  } else {
+    const p = mirrorPiece({ ...hand, x: 0, y: 0, rot }, axis, 0, 0), da = (p.a || 0) - (hand.a || 0); Object.assign(hand, { shape: p.shape, rot: p.rot, a: p.a || 0, flip: p.flip });
+    if (f) for (const [k, o] of Object.entries(f.fabrics)) f.fabrics[k] = { ...o, flip: hand.block ? !o.flip : o.flip, a: mod((o.a || 0) + da, 360) };
+  }
+  refresh();
+}
+/** What A and W act on: what is in hand, else the selection, else the set under the cursor (Shift: just that piece). */
+function mirrorKey(axis, one) { if (tool || trash) return; if (hand) return mirrorHand(axis); mirrorBoard(sel.size ? selected() : hover ? (one ? [hover] : groupOf(hover)) : [], axis); hover = mouse.in ? at(mouse.x, mouse.y) : null; refresh(); }
+const MIRRORS = `<button data-m="mx" title="Swap left and right (A)">Mirror ↔</button><button data-m="my" title="Swap top and bottom (W)">Mirror ↕</button>`;
 function removePieces(list) {
   commit(() => { for (const p of list) doc.groups[p.g]?.removed.push(p.slot); doc.pieces = doc.pieces.filter((p) => !list.includes(p)); });
   hover = null; closePops();
@@ -424,9 +464,14 @@ function draw() {
   if (doc.open && repeats) drawNeighbors();
   if (o.on) turned(g, () => drawBg(g, -o.w / 2, -o.h / 2, o.w, o.h)); else drawBg(g, x0, y0, W * px, H * px);
   g.lineJoin = "round"; if (setOn()) drawLayout(g, quiltLayout(), doc.set.fab);
-  for (const p of doc.pieces) { drawPiece(g, p); g.lineWidth = px; g.strokeStyle = "rgba(0,0,0,.45)"; path(g, p); g.stroke(); }
+  let board = doc.pieces, red = bad; editPlan = null;
+  if (tool === "edit") { // the pieces being changed, as they will be
+    findNib(); if (nib) { editPlan = planOf(moved()); if (editPlan) { board = board.map((p) => (edit.who.has(p.id) ? recast(p, editPlan) : p)); red = new Set(); board.forEach((p, i) => board.forEach((q, j) => { if (i !== j && edit.who.has(p.id) && overlaps(p, q)) { red.add(p.id); red.add(q.id); } })); for (const p of board) if (bad.has(p.id) && !edit.who.has(p.id) && doc.pieces.some((q) => q.id !== p.id && !edit.who.has(q.id) && overlaps(p, q))) red.add(p.id); } }
+    if (!edit.pid) { const f = lastFabric(edit.id) || lastFabric(edit.past[0]?.id) || current, lone = { shape: edit.id, side: 1, ...edit.base, id: "", fabric: f, u: 0.5, v: 0.5, a: turn0(edit.id) }; board = [...board, editPlan ? recast(lone, editPlan) : lone]; }
+  }
+  for (const p of board) { drawPiece(g, p); g.lineWidth = px; g.strokeStyle = "rgba(0,0,0,.45)"; path(g, p); g.stroke(); }
   const flag = (p) => { path(g, p); g.fillStyle = "rgba(255,40,30,.45)"; g.fill(); g.lineWidth = 2.5 * px; g.strokeStyle = "#ff3b2e"; g.stroke(); };
-  for (const p of doc.pieces) if (bad.has(p.id)) flag(p);
+  for (const p of board) if (red.has(p.id)) flag(p);
   drawBinding(g);
   if (o.on) { g.setLineDash([8 * px, 5 * px]); for (const [c, w] of [["rgba(0,0,0,.7)", 4], ["#f0b445", 2]]) { g.strokeStyle = c; g.lineWidth = w * px; turned(g, () => g.strokeRect(-o.w / 2, -o.h / 2, o.w, o.h)); } g.setLineDash([]); }
   const glow = (list) => { for (const [c, w] of [["rgba(0,0,0,.8)", 5], [trash && !menuFor ? "#ff3b2e" : "#f0b445", 2.5]]) for (const p of list) { path(g, p); g.strokeStyle = c; g.lineWidth = w * px; g.stroke(); } };
@@ -457,7 +502,7 @@ try { mine = JSON.parse(localStorage.getItem(MINE)).filter((q) => isPoly(q.id) &
 let pens = { on: { paper: false, blocks: false, shapes: true }, snap: true, kind: "size", size: 1, across: 3, down: 10, len: "pick", pick: 0 };
 const okPens = (q) => ({ on: { paper: !!q.on?.paper, blocks: !!q.on?.blocks, shapes: q.on?.shapes !== false }, snap: q.snap !== false, kind: q.kind === "even" ? "even" : "size", size: Math.min(24, Math.max(0.25, +q.size || 1)), across: Math.min(60, Math.max(1, Math.round(+q.across) || 3)), down: Math.min(60, Math.max(1, Math.round(+q.down) || 10)), len: q.len === "type" ? "type" : "pick", pick: LENGTHS.includes(+q.pick) ? +q.pick : 0 });
 try { pens = okPens({ ...pens, ...JSON.parse(localStorage.getItem(PENS)) }); } catch {}
-let tool = null, draft = [], nib = null, typed = "", edit = null; // edit: { id, base, held } while moving a shape's corners, which are in draft
+let tool = null, draft = [], nib = null, typed = "", edit = null, editPlan = null; // edit: the drawn shape being changed, with its corners in draft; editPlan: how it looks with the held corner here
 const keep = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { toast("Could not save that on this computer"); } };
 const saved = (id) => { if (!isPoly(id)) return null; const f = form(id), m = form(mirrored(id)); return mine.find((q) => [f, m].includes(form(q.id))); };
 const titleOf = (id) => saved(id)?.name || shapeOf(id).name;
@@ -528,47 +573,69 @@ function sliceAlong(a, b) {
   if (!gone.length) return toast(doc.pieces.some((p) => p.block) ? "Nothing to slice there. To slice inside a block, open it first" : "Draw the line across a piece to slice it");
   addSets(sets, gone); toast(`${gone.length === 1 ? "1 piece" : gone.length + " pieces"} sliced into ${sets.reduce((n, s) => n + s.pieces.length, 0)}`);
 }
-/** Move the corners of a drawn shape. Every copy of it changes with it. */
+/** Change the corners of a drawn shape. Pieces change at once, every copy with them, and each corner is one undo step. */
 function startEdit(id, p) {
-  const base = p ? { x: p.x, y: p.y, rot: p.rot } : { x: Math.round(cam.x), y: Math.round(cam.y), rot: 90 }; setTool(null); setTool("edit", () => { edit = { id, base, pid: p?.id, held: -1, was: null }; draft = verts({ shape: id, side: 1, ...base }); });
+  const base = p ? { x: p.x, y: p.y, rot: p.rot } : { x: Math.round(cam.x), y: Math.round(cam.y), rot: 90 }, back = mirrored(id), who = new Map();
+  for (const scene of scenes()) for (const q of scene.pieces) if (q.shape === id || q.shape === back) who.set(q.id, id !== back ? q.shape === back : !!p && q.g === p.g && twin(scene.groups[q.g], q.slot) !== twin(scene.groups[q.g], p.slot)); // piece: is it the mirror image?
+  const kept = mine.filter((q) => q.id === id || q.id === back).map((q) => ({ q, flip: q.id !== id, ids: [q.id] })); lineage.push(...kept);
+  setTool(null); setTool("edit", () => { edit = { id, base, pid: p?.id, who, kept, held: -1, was: null, past: [] }; draft = verts({ shape: id, side: 1, ...base }); });
+}
+const scenes = () => [doc, doc.home, ...doc.blocks].filter(Boolean), lineage = []; // every form a saved shape has had, so Undo can take it back too
+/** The new outline as a shape, and how far its middle moved; null when it cannot be cut out. */
+function planOf(corners) {
+  const v = clean(corners), { base } = edit, t = (base.rot * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t); if (v.length < 3 || !simple(v) || area(v) < 0.02) return null;
+  const l = v.map(([x, y]) => [c * (x - base.x) + s * (y - base.y), -s * (x - base.x) + c * (y - base.y)]), [mx, my] = centroid(l), next = polyId(l); return shapeOf(next) && { v, next, back: mirrored(next), mx, my };
+}
+/** A piece with the new outline. Its other corners, and the print on it, stay where they are. */
+function recast(p, plan) {
+  const flip = edit.who.get(p.id), my = flip ? -plan.my : plan.my, { mx } = plan, t = (p.rot * Math.PI) / 180, q = { ...p, shape: flip ? plan.back : plan.next, x: p.x + Math.cos(t) * mx - Math.sin(t) * my, y: p.y + Math.sin(t) * mx + Math.cos(t) * my };
+  if (p.fabric[0] !== "#" && images[p.fabric]?.naturalWidth && onPhoto(p) && onPhoto(q)) { const w = cutOf(p, ...photoOf(p)), a = ((p.a || 0) * Math.PI) / 180, W = photoOf(q); Object.assign(q, centerCut(q, ...W, (w.x + w.ox + Math.cos(a) * mx - Math.sin(a) * my) / W[0], (w.y + w.oy + Math.sin(a) * mx + Math.cos(a) * my) / W[1])); }
+  return q;
+}
+function applyEdit(corners) {
+  const plan = planOf(corners); if (!plan) { toast(simple(corners) ? "That is not a shape that can be cut out" : "Lines in a shape cannot cross"); return false; }
+  const old = { id: edit.id, base: edit.base, draft: edit.held >= 0 ? edit.was : draft, board: edit.who.size > 0 }, t = (edit.base.rot * Math.PI) / 180;
+  edit.held = -1; nib = null; draft = plan.v; if (plan.next === edit.id) { panel(); refresh(); return true; }
+  edit.past.push(old); edit.id = plan.next; edit.base = { ...old.base, x: old.base.x + Math.cos(t) * plan.mx - Math.sin(t) * plan.my, y: old.base.y + Math.sin(t) * plan.mx + Math.cos(t) * plan.my };
+  if (shape === old.id || shape === mirrored(old.id)) shape = plan.next; drawn = plan.next; for (const k of edit.kept) { k.q.id = k.flip ? plan.back : plan.next; k.ids.push(k.q.id); } keep(MINE, mine);
+  if (old.board) commit(() => { for (const scene of scenes()) scene.pieces = scene.pieces.map((p) => (edit.who.has(p.id) ? recast(p, plan) : p)); }); else { panel(); refresh(); } return true;
+}
+/** Undo while editing: the last corner goes back. Returns false when the board has nothing to undo for it. */
+function editBack() {
+  const q = edit.past.pop(), now = edit.id; edit.id = q.id; edit.base = q.base; draft = q.draft; if (shape === now) shape = q.id; drawn = q.id;
+  for (const k of edit.kept) k.q.id = k.flip ? mirrored(q.id) : q.id; keep(MINE, mine); return q.board;
+}
+/** After Undo or Redo, saved shapes take the form that is on the board again. */
+function followBoard() {
+  const on = new Set(scenes().flatMap((q) => q.pieces.map((p) => p.shape))), has = (id) => on.has(id) || on.has(mirrored(id)); let n = 0;
+  for (const k of lineage) if (mine.includes(k.q) && !has(k.q.id)) { const id = k.ids.findLast(has); if (id) { if (shape === k.q.id) shape = drawn = id; k.q.id = id; n++; } } if (n) { keep(MINE, mine); panel(); }
 }
 const mids = () => draft.map((a, i) => { const b = draft[(i + 1) % draft.length]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; });
 const grab = (list, r) => { const [x, y] = world(mouse.x, mouse.y); let best = -1, d = r / cam.z; list.forEach((p, i) => { const k = Math.hypot(p[0] - x, p[1] - y); if (k < d) { d = k; best = i; } }); return best; };
+const moved = () => draft.map((p, i) => (i === edit.held ? [nib.x, nib.y] : p));
 function editClick() {
-  if (edit.held >= 0) { findNib(); if (!nib) return; const next = draft.map((p, i) => (i === edit.held ? [nib.x, nib.y] : p)); if (!simple(next)) return toast("Lines in a shape cannot cross"); draft = next; edit.held = -1; nib = null; panel(); return refresh(); }
-  let i = grab(draft, 13); edit.was = [...draft]; if (i < 0) { const m = grab(mids(), 13); if (m < 0) return; draft.splice(m + 1, 0, mids()[m]); i = m + 1; } edit.held = i; edit.from = draft[i]; panel(); refresh();
-}
-function finishEdit() {
-  if (edit.held >= 0) penBack(); const v = clean(draft), { id, base, pid } = edit, t = (base.rot * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
-  if (v.length < 3 || !simple(v) || area(v) < 0.02) return toast("That is not a shape that can be cut out");
-  const l = v.map(([x, y]) => [c * (x - base.x) + s * (y - base.y), -s * (x - base.x) + c * (y - base.y)]), [mx, my] = centroid(l), next = polyId(l), back = mirrored(id), nextBack = mirrored(next);
-  setTool(null); if (next === id) return;
-  const scenes = [doc, doc.home, ...doc.blocks].filter(Boolean), lead = doc.pieces.find((p) => p.id === pid); let n = 0;
-  const change = () => { for (const scene of scenes) for (const p of scene.pieces) if (p.shape === id || p.shape === back) {
-    const flip = id !== back ? p.shape === back : !!lead && p.g === lead.g && twin(scene.groups[p.g], p.slot) !== twin(scene.groups[p.g], lead.slot), r = (p.rot * Math.PI) / 180, dy = flip ? -my : my; n++;
-    p.x += Math.cos(r) * mx - Math.sin(r) * dy; p.y += Math.sin(r) * mx + Math.cos(r) * dy; p.shape = flip ? nextBack : next;
-  } };
-  if (scenes.some((q) => q.pieces.some((p) => p.shape === id || p.shape === back))) commit(change);
-  for (const q of mine) if (q.id === id || q.id === back) q.id = q.id === id ? next : nextBack; keep(MINE, mine); if (shape === id || shape === back) shape = next; drawn = next; panel(); toast(n > 1 ? `Changed all ${n} copies` : "Shape changed");
+  if (edit.held >= 0) { findNib(); if (nib) applyEdit(moved()); return; }
+  let i = grab(draft, 13); const was = [...draft]; if (i < 0) { const m = grab(mids(), 13); if (m < 0) { if (!contains({ shape: edit.id, side: 1, ...edit.base }, ...world(mouse.x, mouse.y))) setTool(null); return; } draft.splice(m + 1, 0, mids()[m]); i = m + 1; }
+  edit.was = was; edit.held = i; edit.from = draft[i]; panel(); refresh();
 }
 function toolKey(e) {
   if (e.target.matches?.("input,select")) { if (e.key === "Escape" || (e.key === "Enter" && e.target.id === "lenType")) { e.target.blur(); return true; } return false; }
   if (e.ctrlKey || e.altKey) return false; const typing = tool === "draw" && pens.len === "type" && draft.length;
   if (typing && (/^[\d./-]$/.test(e.key) || (e.key === " " && typed))) { typed = (typed + e.key).slice(0, 10); panel(); refresh(); return true; }
   if (e.key === "Backspace" || e.key === "Delete") {
-    if (typed) { typed = typed.slice(0, -1); panel(); refresh(); } else if (tool === "edit") { const i = edit.held >= 0 ? edit.held : grab(draft, 13); if (i >= 0) { if (draft.length < 4) toast("A shape needs at least three corners"); else { const next = draft.filter((_, k) => k !== i); if (simple(next)) { draft = next; edit.held = -1; } else toast("Lines in a shape cannot cross"); } refresh(); } } else penBack();
+    if (typed) { typed = typed.slice(0, -1); panel(); refresh(); } else if (tool === "edit") { const i = edit.held >= 0 ? edit.held : grab(draft, 13); if (i >= 0) { if (draft.length < 4) toast("A shape needs at least three corners"); else applyEdit(draft.filter((_, k) => k !== i)); refresh(); } } else penBack();
     return true;
   }
-  if (e.key === "Enter") { if (e.repeat) return true; if (tool === "edit") finishEdit(); else if (typed) penClick(); else if (tool === "draw" && draft.length) finishDraw(); return true; }
+  if (e.key === "Enter") { if (e.repeat) return true; if (tool === "edit") { if (edit.held >= 0) editClick(); if (edit.held < 0) setTool(null); } else if (typed) penClick(); else if (tool === "draw" && draft.length) finishDraw(); return true; }
   if (e.key === "Escape") { if (popped()) return false; if (tool === "edit" && penBack()) return true; if (tool !== "edit" && draft.length) { draft = []; typed = ""; panel(); refresh(); } else setTool(null); return true; }
   return false;
 }
 function drawTool(px) {
   const line = (pts, color, w, close) => { g.beginPath(); pts.forEach((p) => g.lineTo(...p)); if (close) g.closePath(); g.strokeStyle = color; g.lineWidth = w * px; g.stroke(); }, dot = ([x, y], r, fill) => { g.beginPath(); g.arc(x, y, r * px, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = "#0e1514"; g.lineWidth = 1.5 * px; g.stroke(); };
-  findNib(); const tip = nib && [nib.x, nib.y];
+  if (tool !== "edit") findNib(); const tip = nib && [nib.x, nib.y];
   if (nib?.edge) line(nib.edge, "#3dffc0", 3);
   if (tool === "edit") {
-    const v = draft.map((p, i) => (i === edit.held && tip ? tip : p)); g.beginPath(); v.forEach((p) => g.lineTo(...p)); g.closePath(); g.fillStyle = "rgba(240,180,69,.25)"; g.fill(); line(v, "#0e1514", 5, true); line(v, "#f0b445", 2.5, true);
+    const v = draft.map((p, i) => (i === edit.held && tip ? tip : p)); if (tip && !editPlan) line(v, "#ff3b2e", 2.5, true); // cannot be put down here
     if (edit.held >= 0) { // the two lines that met here, carried on past the corner
       [draft.at(edit.held - 1), draft[(edit.held + 1) % draft.length]].forEach((a, i) => { const b = edit.from, l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, on = nib?.rail === i, far = [a[0] + ((b[0] - a[0]) / l) * 200, a[1] + ((b[1] - a[1]) / l) * 200]; g.setLineDash([7 * px, 6 * px]); line([a, far], "rgba(14,21,20,.75)", on ? 4.5 : 3); line([a, far], on ? "#3dffc0" : "#f3ecdd", on ? 2.5 : 1.2); g.setLineDash([]); });
     }
@@ -588,9 +655,9 @@ function toolLabel(r) {
   const text = `${long(n)} in   ${+mod((-Math.atan2(dy, dx) * 180) / Math.PI, 360).toFixed(1) % 360}°`, x = (nib.x - cam.x) * cam.z + innerWidth / 2 + 16, y = (nib.y - cam.y) * cam.z + innerHeight / 2 - 18;
   g.setTransform(r, 0, 0, r, 0, 0); g.font = '600 14px "Barlow","Inter","Noto Sans",system-ui,sans-serif'; const w = g.measureText(text).width; g.fillStyle = "rgba(14,21,20,.92)"; g.beginPath(); g.roundRect(x - 7, y - 16, w + 14, 23, 6); g.fill(); g.fillStyle = "#f3ecdd"; g.fillText(text, x, y);
 }
-const toolKeys = () => (tool === "edit" ? [["Click", edit.held < 0 ? "Pick up a corner, or add one" : "Put the corner down"], ["Del", "Remove a corner"], ["Enter", "Done"], ["Esc", "Cancel"]] : tool === "slice" ? [["Click", draft.length ? "End the cut" : "Start a cut"], ["Backspace", "Start again"]] : [["Click", draft.length ? "Next corner" : "First corner"], ["Enter", "Close the shape"], ["Backspace", "Take back a corner"]])
+const toolKeys = () => (tool === "edit" ? [["Click", edit.held < 0 ? "Pick up a corner, or add one" : "Put the corner down"], ["Del", "Remove a corner"], ...(edit.held < 0 ? [["Click away", "Done"], ["Ctrl Z", "Take back a corner"]] : [["Esc", "Put it back"]])] : tool === "slice" ? [["Click", draft.length ? "End the cut" : "Start a cut"], ["Backspace", "Start again"]] : [["Click", draft.length ? "Next corner" : "First corner"], ["Enter", "Close the shape"], ["Backspace", "Take back a corner"]])
   .concat([["G", "Grid"], ["N", "Snap to grid"], ...(tool === "edit" ? [] : [["C", "Angle snap"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"]]), ["Alt", tool === "edit" ? "Follow lines only" : "Edges only"], ["Ctrl Alt", "No snapping"], ...(tool === "edit" ? [] : [["Esc", draft.length ? "Drop this line" : "Put the tool away"]])]);
-const toolStatus = () => (tool === "edit" ? (edit.held < 0 ? "Click a corner to move it, then press Enter. Every copy changes" : "Follow a dashed line to keep that side straight") : tool === "slice" ? (draft.length ? "Click where the cut ends" : "Slice: click where the cut starts") : !draft.length ? "Draw: click the first corner" : draft.length < 3 ? "Click the next corner" : "Click the first corner again to close the shape");
+const toolStatus = () => (tool === "edit" ? (edit.held < 0 ? "Click a corner to move it, or a small dot to add one. Click away when done" : "Follow a dashed line to keep that side straight") : tool === "slice" ? (draft.length ? "Click where the cut ends" : "Slice: click where the cut starts") : !draft.length ? "Draw: click the first corner" : draft.length < 3 ? "Click the next corner" : "Click the first corner again to close the shape");
 function drawMine(made) {
   const count = (id) => (made[id] || 0) + (mirrored(id) === id ? 0 : made[mirrored(id)] || 0), seen = new Set(), loose = []; // shapes on the board, from slicing or another computer, that are not saved
   for (const id of Object.keys(made)) if (isPoly(id) && !saved(id) && !seen.has(form(id))) { seen.add(form(id)); seen.add(form(mirrored(id))); loose.push(id); }
@@ -609,7 +676,7 @@ $("shapePop").addEventListener("click", (e) => {
   const b = e.target.closest("[data-s]"), i = +$("shapePop").dataset.i, q = mine[i]; if (!b || !q) return; closePops();
   if (b.dataset.s === "edit") return startEdit(q.id, doc.pieces.find((p) => p.shape === q.id)); if (hand && hand.shape === q.id) hand = null; mine.splice(i, 1); keep(MINE, mine); if (shape === q.id) { drawn = null; shape = mine[0]?.id || paper; } panel(); refresh(); toast(`${q.name} removed from My shapes. Pieces already cut from it stay`);
 });
-$("gridBtn").onclick = toggleGrid; $("snapBtn").onclick = toggleSnap; $("drawShut").onclick = () => (tool ? setTool(null) : toggleGrid()); $("editDone").onclick = () => finishEdit(); $("editCancel").onclick = () => setTool(null);
+$("gridBtn").onclick = toggleGrid; $("snapBtn").onclick = toggleSnap; $("drawShut").onclick = () => (tool ? setTool(null) : toggleGrid()); $("editDone").onclick = () => setTool(null);
 for (const [id, k] of [["gridKind", "kind"], ["gridSize", "size"], ["gridAcross", "across"], ["gridDown", "down"], ["lenKind", "len"]]) $(id).addEventListener("change", (e) => { typed = ""; const v = e.target.value; e.target.blur(); setPen({ [k]: v }); });
 $("lenType").addEventListener("input", (e) => { typed = e.target.value; refresh(); }); $("lenPicks").addEventListener("click", (e) => { const b = e.target.closest("[data-len]"); if (b) setPen({ pick: +b.dataset.len }); });
 
@@ -661,10 +728,10 @@ function keys() {
     : trash
     ? [["Click", "Delete the set"], ["Shift Click", "Delete one piece"], ["Ctrl Z", "Undo"], ["T", "Put the delete tool away"]]
     : !hand && sel.size
-    ? [["Click", "Move them all"], ["Ctrl Click", "Add or take out"], ["Ctrl Drag", "Add an area"], ["Alt Click", "Copy them all"], ["Right-click", "Menu for all of them"], ["Del", "Delete them"], ["Esc", "Unselect"]]
+    ? [["Click", "Move them all"], ["Ctrl Click", "Add or take out"], ["Ctrl Drag", "Add an area"], ["Alt Click", "Copy them all"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Right-click", "Menu for all of them"], ["Del", "Delete them"], ["Esc", "Unselect"]]
     : hand
-    ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["G", "Grid"], ["N", "Snap to grid"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
-    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Select several"], ["Ctrl Drag", "Select an area"], ["Alt Click", "Pick up a duplicate"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["P", "Draw a shape"], ["S", "Slice pieces"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
+    ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["G", "Grid"], ["N", "Snap to grid"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
+    : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Select several"], ["Ctrl Drag", "Select an area"], ["Alt Click", "Pick up a duplicate"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["P", "Draw a shape"], ["S", "Slice pieces"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
   L.push(...(doc.open ? [] : [["Shift Q E", "Turn the outline"]]), ["Wheel", "Zoom"], ["Drag", "Pan, even over pieces"], ["0", "Fit quilt"]);
   $("keyList").innerHTML = L.map(([k, t]) => `<dt>${K(k)}</dt><dd>${t}</dd>`).join("");
   const lv = level(), st = $("status"); st.className = "hud " + (trash ? "trash" : lv);
@@ -679,11 +746,11 @@ const palette = (sel) => `<div class="grid">${[...FABRICS, ...PLAINS].map((f) =>
 function pieceMenu(p, x, y) {
   const set = groupOf(p), q = doc.groups[p.g], all = menuWhole === "sel" ? selected() : null, many = !all && set.length > 1; menuFor = p; if (!many && !all) menuWhole = false; const one = !all || all.every((o) => o.fabric === p.fabric);
   const b = p.block && blockOf(p.block);
-  if (all) { const prints = all.some((o) => o.fabric[0] !== "#" && !o.block); $("menu").innerHTML = `<h3>${all.length} pieces selected</h3>${all.some((o) => !o.block) ? palette(one ? p.fabric : "") : ""}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${prints ? `<button data-m="shuffle">Shuffle cutouts</button>` : ""}<button data-m="split">Break up sets</button><button data-m="none">Unselect</button><button data-m="del" class="danger">Delete</button></div>`; openAt($("menu"), x, y); return refresh(); }
+  if (all) { const prints = all.some((o) => o.fabric[0] !== "#" && !o.block); $("menu").innerHTML = `<h3>${all.length} pieces selected</h3>${all.some((o) => !o.block) ? palette(one ? p.fabric : "") : ""}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${prints ? `<button data-m="shuffle">Shuffle cutouts</button>` : ""}<button data-m="split">Break up sets</button><button data-m="none">Unselect</button><button data-m="del" class="danger">Delete</button></div>`; openAt($("menu"), x, y); return refresh(); }
   $("menu").innerHTML = `<h3>${b ? esc(b.name) : esc(titleOf(p.shape))}</h3><p>${b ? `Block, ${+b.w.toFixed(2)} × ${+b.h.toFixed(2)} in` : fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
   ${many ? `<div class="seg"><button data-m="whole" class="${menuWhole ? "on" : ""}">Whole set</button><button data-m="one" class="${menuWhole ? "" : "on"}">Just this one</button></div>` : ""}
   ${isRect(p.shape) && !b ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
-  ${b ? "" : palette(p.fabric)}<div class="acts">${b ? `<button data-m="edit" class="main">Edit block</button><button data-m="flip">Flip</button>` : isRect(p.shape) ? `<button data-m="build" class="main full">Build as a block</button>` : isPoly(p.shape) ? `<button data-m="corners">Edit shape</button>${saved(p.shape) ? "" : `<button data-m="keep">Save shape</button>`}` : ""}<button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${p.fabric[0] === "#" || isRect(p.shape) || !onPhoto(p) ? "" : `<button data-m="cut">Cutout</button><button data-m="shuffle">Shuffle cutout${menuWhole ? "s" : ""}</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
+  ${b ? "" : palette(p.fabric)}<div class="acts">${b ? `<button data-m="edit" class="main full">Edit block</button>` : isRect(p.shape) ? `<button data-m="build" class="main full">Build as a block</button>` : isPoly(p.shape) ? `<button data-m="corners">Edit shape</button>${saved(p.shape) ? "" : `<button data-m="keep">Save shape</button>`}` : ""}<button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${p.fabric[0] === "#" || isRect(p.shape) || !onPhoto(p) ? "" : `<button data-m="cut">Cutout</button><button data-m="shuffle">Shuffle cutout${menuWhole ? "s" : ""}</button>`}${many ? `<button data-m="split">${menuWhole ? "Break up set" : "Take out of set"}</button>` : ""}<button data-m="del" class="danger">Delete</button></div>`;
   openAt($("menu"), x, y); refresh();
 }
 const menuPos = () => [parseFloat($("menu").style.left), parseFloat($("menu").style.top)];
@@ -703,7 +770,7 @@ $("menu").addEventListener("click", (e) => {
     case "build": return buildFrom(targets());
     case "corners": return startEdit(p.shape, p);
     case "keep": keepShape(p.shape); return pieceMenu(p, ...menuPos());
-    case "flip": { const ids = targets().map((q) => q.id); commit(() => doc.pieces.forEach((q) => { if (ids.includes(q.id)) q.flip = !q.flip; })); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos()); }
+    case "mx": case "my": mirrorBoard(targets(), b.dataset.m[1]); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos());
     case "split": { const l = targets(); commit(() => detach(l)); closePops(); return refresh(); }
     case "del": return removePieces(targets());
   }
@@ -1135,6 +1202,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey) { if (k === "z") { e.preventDefault(); e.shiftKey ? travel(redo, undo, "redo") : travel(undo, redo, "undo"); } if (k === "y") { e.preventDefault(); travel(redo, undo, "redo"); } if (k === "a" && !hand && !tool && !trash) { e.preventDefault(); sel = new Set(doc.pieces.map((p) => p.id)); panel(); refresh(); } return; }
   const c = e.code;
+  if ((c === "KeyA" || c === "KeyW") && !e.repeat) return closePops(), mirrorKey(c === "KeyA" ? "x" : "y", e.shiftKey);
   if (c === "KeyQ" || c === "KeyE") { const d = c === "KeyE" ? 1 : -1; if (e.shiftKey) return turnOutline(d); if (hand || hover || e.repeat || !mouse.in) return rotate(d); const q = cellAt(...world(mouse.x, mouse.y)); if (q) turnCell(q.key, d); return; }
   if (e.repeat) return;
   if (c === "KeyX") cycleSym(e.shiftKey ? -1 : 1);
@@ -1177,4 +1245,4 @@ if ("serviceWorker" in navigator) {
 }
 
 // Read-only view for tests/browser-check.mjs
-window.flannel = { get doc() { return doc; }, get sym() { return sym; }, get step() { return step; }, get hand() { return hand; }, get land() { return land; }, get ghosts() { return ghosts; }, get bad() { return bad.size; }, get layout() { return doc.set && quiltLayout(); }, get sel() { return [...sel]; }, get tool() { return tool; }, get draft() { return draft; }, get nib() { return nib; }, get mine() { return mine; }, get count() { return allCount(); }, screen: (x, y) => [(x - cam.x) * cam.z + innerWidth / 2, (y - cam.y) * cam.z + innerHeight / 2] };
+window.flannel = { get doc() { return doc; }, get sym() { return sym; }, get step() { return step; }, get hand() { return hand; }, get land() { return land; }, get ghosts() { return ghosts; }, get bad() { return bad.size; }, get layout() { return doc.set && quiltLayout(); }, get sel() { return [...sel]; }, outline: (p) => verts(p), get tool() { return tool; }, get draft() { return draft; }, get nib() { return nib; }, get mine() { return mine; }, get count() { return allCount(); }, screen: (x, y) => [(x - cam.x) * cam.z + innerWidth / 2, (y - cam.y) * cam.z + innerHeight / 2] };
