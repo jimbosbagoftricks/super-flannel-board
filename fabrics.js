@@ -66,6 +66,10 @@ export const FABRICS = [
 ];
 export const PLAINS = [
  {
+  "id": "#ffffff",
+  "name": "Plain white"
+ },
+ {
   "id": "#f0c2ac",
   "name": "Dragons, Dark Ruby"
  },
@@ -148,6 +152,18 @@ export const PLAINS = [
  {
   "id": "#4f95bb",
   "name": "Speckled, Bright Blue"
+ },
+ {
+  "id": "#b1516c",
+  "name": "Gathering circles, magenta"
+ },
+ {
+  "id": "#8f8fa3",
+  "name": "Pods & berries, purple"
+ },
+ {
+  "id": "#f7899c",
+  "name": "Painted gingham, red"
  }
 ];
 export const RENAMED = {
@@ -172,5 +188,8 @@ export const RENAMED = {
  "fire-scribe-watercress": "#709687",
  "fire-scribe-black": "#252017",
  "speckled-frost": "#a5dcc7",
- "speckled-bright-blue": "#4f95bb"
+ "speckled-bright-blue": "#4f95bb",
+ "gathering-circles": "#b1516c",
+ "pods-berries": "#8f8fa3",
+ "painted-gingham": "#f7899c"
 };
