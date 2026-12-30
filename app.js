@@ -1,11 +1,11 @@
-import { verts, copies, ops, overlaps, contains, same, snap, snapGroup, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter, isPoly, sized } from "./geom.js";
+import { verts, copies, ops, overlaps, contains, same, snap, snapGroup, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter, trade, isPoly, sized } from "./geom.js";
 import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, meet } from "./poly.js";
 import { reflow } from "./reflow.js";
 import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.31.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.32.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -325,6 +325,11 @@ function place() {
   after();
 }
 /** Cut these pieces from new, well spread spots on their fabrics. Nothing on the board moves. */
+/** Trades the fabrics of the chosen pieces among themselves. Blocks have fabrics of their own inside and are left alone. */
+function shuffleFabrics(list) {
+  const set = list.filter((p) => !p.block), dealt = trade(set); if (!dealt) return toast("Select pieces in at least two fabrics to shuffle them");
+  const ids = set.map((p) => p.id); commit(() => { const by = new Map(doc.pieces.map((p) => [p.id, p])); dealt.forEach((c, i) => Object.assign(by.get(ids[i]), c)); });
+}
 function shuffle(list = doc.pieces) {
   if (hand?.from) { cancelHand(); if (list !== doc.pieces) list = doc.pieces; }
   const ids = new Set(list.filter((p) => p.fabric[0] !== "#" && !isRect(p.shape) && images[p.fabric].naturalWidth && onPhoto(p)).map((p) => p.id));
@@ -782,7 +787,7 @@ const palette = (sel) => `<div class="grid">${[...FABRICS, ...PLAINS].map((f) =>
 function pieceMenu(p, x, y) {
   const set = groupOf(p), q = doc.groups[p.g], all = menuWhole === "sel" ? selected() : null, many = !all && set.length > 1; menuFor = p; if (!many && !all) menuWhole = false; const one = !all || all.every((o) => o.fabric === p.fabric);
   const b = p.block && blockOf(p.block);
-  if (all) { const prints = all.some((o) => o.fabric[0] !== "#" && !o.block); $("menu").innerHTML = `<h3>${all.length} pieces selected</h3>${all.some((o) => !o.block) ? palette(one ? p.fabric : "") : ""}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${prints ? `<button data-m="shuffle">Shuffle cutouts</button>` : ""}<button data-m="split">Break up sets</button><button data-m="none">Unselect</button><button data-m="del" class="danger">Delete</button></div>`; openAt($("menu"), x, y); return refresh(); }
+  if (all) { const prints = all.some((o) => o.fabric[0] !== "#" && !o.block); $("menu").innerHTML = `<h3>${all.length} pieces selected</h3>${all.some((o) => !o.block) ? palette(one ? p.fabric : "") : ""}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${new Set(all.filter((o) => !o.block).map((o) => o.fabric)).size > 1 ? `<button data-m="trade" title="Trades the selected pieces' fabrics among them">Shuffle fabrics</button>` : ""}${prints ? `<button data-m="shuffle">Shuffle cutouts</button>` : ""}<button data-m="split">Break up sets</button><button data-m="none">Unselect</button><button data-m="del" class="danger">Delete</button></div>`; openAt($("menu"), x, y); return refresh(); }
   $("menu").innerHTML = `<h3>${b ? esc(b.name) : esc(titleOf(p.shape))}</h3><p>${b ? `Block, ${+b.w.toFixed(2)} × ${+b.h.toFixed(2)} in` : fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
   ${many ? `<div class="seg"><button data-m="whole" class="${menuWhole ? "on" : ""}">Whole set</button><button data-m="one" class="${menuWhole ? "" : "on"}">Just this one</button></div>` : ""}
   ${isRect(p.shape) && !b ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
@@ -802,6 +807,7 @@ $("menu").addEventListener("click", (e) => {
     case "pick": return menuWhole === "sel" ? carry(p) : pickUp(p, menuWhole);
     case "copy": return menuWhole === "sel" ? carry(p, true) : duplicate(p, menuWhole);
     case "cut": return openCut(p, menuWhole);
+    case "trade": shuffleFabrics(targets()); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos());
     case "shuffle": shuffle(targets()); return pieceMenu(doc.pieces.find((q) => q.id === p.id), ...menuPos());
     case "edit": return openBlock(p.block);
     case "build": return buildFrom(targets());
