@@ -50,7 +50,7 @@ export const rectId = (w, h) => `rect:${+w.toFixed(3)}x${+h.toFixed(3)}`;
 export function rectSize(id) { const m = /^rect:(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(id), d = m && [+m[1], +m[2]]; return d && d.every((n) => n >= 0.5 && n <= 120) ? d : null; }
 /** The shape for a name, or null if there is no such shape. */
 export function shapeOf(id = "d45") {
-  if (Object.hasOwn(SHAPES, id)) return SHAPES[id];
+  if (Object.hasOwn(SHAPES, id)) return SHAPES[id]; if (made.size > 3000) made.clear(); // reshaping a piece passes through many
   if (isPoly(id) && !made.has(id)) { const v = polyOf(id); if (!v) return null; made.set(id, prepare({ name: "Drawn shape", v, drawn: true, parts: parts(v) })); }
   if (!made.has(id)) { const d = isRect(id) && rectSize(id); if (!d) return null; const [w, h] = [d[0] / 2, d[1] / 2]; made.set(id, prepare({ name: `Rectangle ${d[0]} × ${d[1]} in`, v: [[h, -w], [h, w], [-h, w], [-h, -w]] })); }
   return made.get(id);
