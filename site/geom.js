@@ -152,6 +152,12 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
     if (near.some((q) => !q.guide && overlaps(c, q))) cost += unit * 0.4;
     if (!best || cost < best.cost - 1e-6) best = { ...c, cost };
   };
+  /** How far to slide along u until an end of the touching edge meets a grid line; Infinity without one. */
+  const gridStop = ([ux, uy], [c, ...ends]) => {
+    let best = Infinity; if (!grid) return best; const gc = cos(grid.turn || 0), gs = sin(grid.turn || 0);
+    for (const [lines, nx, ny] of [[grid.x, gc, gs], [grid.y, -gs, gc]]) { const run = ux * nx + uy * ny; if (Math.abs(run) > 0.5) for (const [vx, vy] of ends) for (const l of lines) { const s = (l - (c.x + vx) * nx - (c.y + vy) * ny) / run; if (Math.abs(s) < Math.abs(best)) best = s; } }
+    return best;
+  };
   for (const q of near) {
     const V = verts(q);
     for (let i = 0; i < V.length; i++) {
@@ -171,7 +177,10 @@ export function snap({ shape = "d45", x, y, rot, side, pieces, pivot, step, leve
           if (flush) offer(at(t), Math.abs(perp));
         } else {
           // edges of different lengths have no single matching spot: corners win, but anywhere along the edge will do
-          if (flush && Math.abs(len - own) > 0.01) offer(at(t), Math.abs(perp) + unit * 0.45);
+          if (flush && Math.abs(len - own) > 0.01) {
+            const s = gridStop([ux, uy], [at(t), P0, P1]); // with the grid on, stop where a grid line crosses the edge
+            if (Math.abs(s) < unit * 0.6) offer(at(t + s), Math.hypot(perp, s) + unit * 0.3); else offer(at(t), Math.abs(perp) + unit * 0.45);
+          }
           for (const tt of [0, len - own]) { // line up either end
           const d = Math.hypot(perp, t - tt);
           if (d < unit * 0.6) offer({ ...at(tt), kind: "corner" }, d);
