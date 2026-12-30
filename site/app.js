@@ -5,7 +5,7 @@ import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCop
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.32.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.33.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -769,7 +769,7 @@ function keys() {
     : trash
     ? [["Click", "Delete the set"], ["Shift Click", "Delete one piece"], ["Ctrl Z", "Undo"], ["T", "Put the delete tool away"]]
     : !hand && sel.size
-    ? [["Click", "Move them all"], ["Ctrl Click", "Add or take out"], ["Ctrl Drag", "Add an area"], ["Alt Click", "Copy them all"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Right-click", "Menu for all of them"], ["Del", "Delete them"], ["Esc", "Unselect"]]
+    ? [["Click", "Move them all"], ["Ctrl Click", "Add or take out"], ["Ctrl Drag", "Add an area"], ["Alt Click", "Copy them all"], ["J", "Shuffle fabrics"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Right-click", "Menu for all of them"], ["Del", "Delete them"], ["Esc", "Unselect"]]
     : hand
     ? [["Click", hand.from ? "Put the set down" : "Place"], ["Q E", step ? `Turn ${step}°` : "Turn smoothly (hold)"], ["X", "More copies, Shift for fewer"], ["R", "Rotated or mirrored copies"], ["F", "Center on spot at cursor"], ["C", "Angle snap"], ["V", "Next shape"], ["G", "Grid"], ["N", "Snap to grid"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Alt", "Slide along edges"], ["Ctrl Alt", "No snapping"], ["Esc", hand.from ? "Put it back" : "Empty hand"], ["Del", "Discard"]]
     : [["Click", "Pick up the set"], ["Shift Click", "Pick up one piece"], ["Ctrl Click", "Select several"], ["Ctrl Drag", "Select an area"], ["Alt Click", "Pick up a duplicate"], ["A", "Mirror left-right"], ["W", "Mirror top-bottom"], ["Double-click", "Choose cutout"], ["Right-click", "Piece menu"], ["D", "New piece"], ["V", "Next shape"], ["P", "Draw a shape"], ["S", "Slice pieces"], ["T", "Delete tool"], ["Del", "Delete set, Shift for one"], ["Ctrl Z", "Undo"], ["Ctrl S", "Save"], ["B", doc.open ? "Back to the quilt" : "Repeat blocks"], ...(setOn() ? [["Q E", "Turn the block at cursor"], ["Double-click", "Edit that block"]] : [])];
@@ -787,7 +787,7 @@ const palette = (sel) => `<div class="grid">${[...FABRICS, ...PLAINS].map((f) =>
 function pieceMenu(p, x, y) {
   const set = groupOf(p), q = doc.groups[p.g], all = menuWhole === "sel" ? selected() : null, many = !all && set.length > 1; menuFor = p; if (!many && !all) menuWhole = false; const one = !all || all.every((o) => o.fabric === p.fabric);
   const b = p.block && blockOf(p.block);
-  if (all) { const prints = all.some((o) => o.fabric[0] !== "#" && !o.block); $("menu").innerHTML = `<h3>${all.length} pieces selected</h3>${all.some((o) => !o.block) ? palette(one ? p.fabric : "") : ""}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${new Set(all.filter((o) => !o.block).map((o) => o.fabric)).size > 1 ? `<button data-m="trade" title="Trades the selected pieces' fabrics among them">Shuffle fabrics</button>` : ""}${prints ? `<button data-m="shuffle">Shuffle cutouts</button>` : ""}<button data-m="split">Break up sets</button><button data-m="none">Unselect</button><button data-m="del" class="danger">Delete</button></div>`; openAt($("menu"), x, y); return refresh(); }
+  if (all) { const prints = all.some((o) => o.fabric[0] !== "#" && !o.block); $("menu").innerHTML = `<h3>${all.length} pieces selected</h3>${all.some((o) => !o.block) ? palette(one ? p.fabric : "") : ""}<div class="acts"><button data-m="pick">Pick up</button><button data-m="copy">Copy</button>${MIRRORS}${new Set(all.filter((o) => !o.block).map((o) => o.fabric)).size > 1 ? `<button data-m="trade" title="Trades the selected pieces' fabrics among them (J)">Shuffle fabrics</button>` : ""}${prints ? `<button data-m="shuffle">Shuffle cutouts</button>` : ""}<button data-m="split">Break up sets</button><button data-m="none">Unselect</button><button data-m="del" class="danger">Delete</button></div>`; openAt($("menu"), x, y); return refresh(); }
   $("menu").innerHTML = `<h3>${b ? esc(b.name) : esc(titleOf(p.shape))}</h3><p>${b ? `Block, ${+b.w.toFixed(2)} × ${+b.h.toFixed(2)} in` : fabName(p.fabric)}<br>${many ? `Set of ${set.length}, ${q.n}-way ${q.mode === "mirror" ? "mirrored" : "rotated"}` : "Single piece"}</p>
   ${many ? `<div class="seg"><button data-m="whole" class="${menuWhole ? "on" : ""}">Whole set</button><button data-m="one" class="${menuWhole ? "" : "on"}">Just this one</button></div>` : ""}
   ${isRect(p.shape) && !b ? `<div class="field">Size <span>${rectSize(p.shape).map((n, i) => `<input type="number" data-size="${i}" min="0.5" max="120" step="0.5" value="${n}" aria-label="${i ? "Height" : "Width"} in inches">`).join(" × ")} in</span></div>` : ""}
@@ -1249,6 +1249,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey) { if (k === "z") { e.preventDefault(); e.shiftKey ? travel(redo, undo, "redo") : travel(undo, redo, "undo"); } if (k === "y") { e.preventDefault(); travel(redo, undo, "redo"); } if (k === "a" && !hand && !tool && !trash) { e.preventDefault(); sel = new Set(doc.pieces.map((p) => p.id)); panel(); refresh(); } return; }
   const c = e.code;
+  if (c === "KeyJ") { if (e.repeat || hand || tool || trash) return; if (sel.size < 2) return toast("Select several pieces first, then J shuffles their fabrics"); closePops(); return shuffleFabrics(selected()); }
   if ((c === "KeyA" || c === "KeyW") && !e.repeat) return closePops(), mirrorKey(c === "KeyA" ? "x" : "y", e.shiftKey);
   if (c === "KeyQ" || c === "KeyE") { const d = c === "KeyE" ? 1 : -1; if (e.shiftKey) return turnOutline(d); if (hand || hover || e.repeat || !mouse.in) return rotate(d); const q = cellAt(...world(mouse.x, mouse.y)); if (q) turnCell(q.key, d); return; }
   if (e.repeat) return;
