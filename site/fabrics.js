@@ -58,6 +58,32 @@ export const FABRICS = [
   "inches": 14
  },
  {
+  "id": "gathering-circles",
+  "name": "Gathering circles, magenta",
+  "group": "Aboriginal designs",
+  "inches": 3.3
+ },
+ {
+  "id": "pods-berries",
+  "name": "Pods & berries, purple",
+  "group": "Other",
+  "inches": 5.2,
+  "tile": [
+   1,
+   1
+  ]
+ },
+ {
+  "id": "painted-gingham",
+  "name": "Painted gingham, red",
+  "group": "Other",
+  "inches": 5,
+  "tile": [
+   1,
+   1
+  ]
+ },
+ {
   "id": "leaves",
   "name": "Big leaves",
   "group": "Other",
@@ -152,18 +178,6 @@ export const PLAINS = [
  {
   "id": "#4f95bb",
   "name": "Speckled, Bright Blue"
- },
- {
-  "id": "#b1516c",
-  "name": "Gathering circles, magenta"
- },
- {
-  "id": "#8f8fa3",
-  "name": "Pods & berries, purple"
- },
- {
-  "id": "#f7899c",
-  "name": "Painted gingham, red"
  }
 ];
 export const RENAMED = {
@@ -188,8 +202,5 @@ export const RENAMED = {
  "fire-scribe-watercress": "#709687",
  "fire-scribe-black": "#252017",
  "speckled-frost": "#a5dcc7",
- "speckled-bright-blue": "#4f95bb",
- "gathering-circles": "#b1516c",
- "pods-berries": "#8f8fa3",
- "painted-gingham": "#f7899c"
+ "speckled-bright-blue": "#4f95bb"
 };

@@ -131,3 +131,4 @@ b{font-weight:600}
 .danger{color:#ffb3ab}
 @media (max-height:760px){#keyList{gap:2px 8px;font-size:12px}#fabrics{bottom:196px}}
 @media (max-width:1000px){#status{top:10px;bottom:auto;left:248px;width:238px;transform:none;white-space:normal}}
+#sizeField{margin:-4px 0 10px}#sizeField .field{margin:0 0 5px}#sizePicks button{padding:4px 0;min-width:0}#sizeNote{margin:5px 0 0;font-size:12px;opacity:.75}#sizeType,#menu [data-paper]{width:64px;text-align:right}
