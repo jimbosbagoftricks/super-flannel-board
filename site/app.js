@@ -4,7 +4,7 @@ import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCop
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.24.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.24.1", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -47,7 +47,7 @@ function validate(d) { // repairs what it can: one bad piece must never cost the
     if (!d || !Array.isArray(d.pieces) || typeof d.groups !== "object" || !d.groups) throw 0;
     const out = { pieces: [], groups: {}, bg: fab(d.bg) }; if (num(d.bgWidth) && d.bgWidth >= 0.5 && d.bgWidth <= 200) out.bgWidth = d.bgWidth;
     for (const [id, q] of Object.entries(d.groups)) if (q.n >= 1 && q.n <= 8) out.groups[id] = { n: q.n | 0, mode: q.mode === "mirror" ? "mirror" : "radial", cx: +q.cx || 0, cy: +q.cy || 0, removed: Array.isArray(q.removed) ? q.removed.filter(num) : [] };
-    for (const p of d.pieces) { if (![p.x, p.y, p.rot, p.side].every(num) || p.side <= 0 || !shapeOf(p.shape)) { lost++; continue; } if (!out.groups[p.g]) out.groups[p.g] = { n: 1, mode: "radial", ...CENTER, removed: [] }; const b = known.get(p.block); out.pieces.push({ id: uid(), g: p.g, slot: p.slot | 0, shape: p.shape || "d45", x: p.x, y: p.y, rot: p.rot, side: p.side, fabric: fab(p.fabric), u: +p.u || 0, v: +p.v || 0, a: +p.a || 0, ...(b && { block: p.block, flip: !!p.flip, shape: rectId(b.w, b.h), side: 1 }) }); }
+    for (const p of d.pieces) { if (![p.x, p.y, p.rot, p.side].every(num) || p.side <= 0 || !shapeOf(p.shape)) { lost++; continue; } if (!out.groups[p.g]) out.groups[p.g] = { n: 1, mode: "radial", ...CENTER, removed: [] }; const b = known.get(p.block); const gone = out.groups[p.g].removed; if (gone.includes(p.slot | 0)) out.groups[p.g].removed = gone.filter((k) => k !== (p.slot | 0)); out.pieces.push({ id: uid(), g: p.g, slot: p.slot | 0, shape: p.shape || "d45", x: p.x, y: p.y, rot: p.rot, side: p.side, fabric: fab(p.fabric), u: +p.u || 0, v: +p.v || 0, a: +p.a || 0, ...(b && { block: p.block, flip: !!p.flip, shape: rectId(b.w, b.h), side: 1 }) }); }
     return out;
   };
   const edges = (o = {}) => ({ on: o.on !== false, w: num(o.w) ? Math.min(120, Math.max(4, o.w)) : 24, h: num(o.h) ? Math.min(120, Math.max(4, o.h)) : 24, a: num(o.a) ? mod(o.a, 360) : 0 });
@@ -212,7 +212,7 @@ function inArea([x0, y0, x1, y1]) { const [a, b] = world(Math.min(x0, x1), Math.
 /** Pick up the whole selection by one of its pieces, keeping its arrangement; with `copy` the originals stay. */
 function carry(lead, copy) {
   const list = selected().map((p) => ({ ...p })), before = snapDoc(), sets = {}; if (list.length < 2) return copy ? duplicate(lead, false) : pickUp(lead, false);
-  for (const p of list) sets[p.g] ??= { ...doc.groups[p.g], whole: groupOf(p).every((q) => sel.has(q.id)) };
+  for (const p of list) sets[p.g] ??= { ...doc.groups[p.g], removed: [...doc.groups[p.g].removed], whole: groupOf(p).every((q) => sel.has(q.id)) };
   if (hand?.from) cancelHand(); dropTool(); trash = false;
   hand = { shape: lead.shape, fabric: lead.fabric, rot: lead.rot, side: lead.side, u: lead.u, v: lead.v, a: lead.a, slot: 0, keep: true, crew: { list, lead: { ...lead }, sets }, ...(!copy && { from: { before, fabrics: {}, removed: [], n: 1, mode: "radial" } }) };
   sym = { n: 1, mode: "radial", ...CENTER }; localPivot = false; parentG = null; hover = null; closePops();
