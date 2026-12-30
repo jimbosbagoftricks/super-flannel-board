@@ -1,10 +1,11 @@
 import { verts, copies, ops, overlaps, contains, same, snap, snapGroup, mod, SHAPES, guides, shapeOf, isRect, rectId, rectSize, cutOf, centerCut, cutCenter, scatter, isPoly, sized } from "./geom.js";
 import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, meet } from "./poly.js";
+import { reflow } from "./reflow.js";
 import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
 import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.29.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.30.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -68,6 +69,7 @@ function validate(d) { // repairs what it can: one bad piece must never cost the
   if (has(d.open) && d.home) { out.open = d.open; out.home = { ...scene(d.home), outline: edges(d.home.outline) }; out.outline = { on: true, ...known.get(d.open), a: 0 }; }
   const inside = (id, seen) => { if (seen.includes(id)) throw 0; for (const p of (id === out.open ? out : out.blocks.find((b) => b.id === id)).pieces) if (p.block) inside(p.block, [...seen, id]); };
   for (const b of out.blocks) inside(b.id, []); // a block can never hold itself
+  if (d.auto === true) out.auto = true;
   if (d.binding) out.binding = { show: clamp(d.binding.show, 0.125, 1, 0.25), cut: clamp(d.binding.cut, 1, 4, 2.5), fabric: fab(d.binding.fabric) };
   return out;
 }
@@ -176,13 +178,21 @@ function buildFrom(list) {
   commit(() => { const f = list[0].fabric; id = addBlock({ bg: f, ...(f[0] !== "#" && { bgWidth: bigWidth(f) }) }, { w, h }); doc.block = { w, h }; for (const p of doc.pieces) if (ids.includes(p.id)) { const q = doc.groups[p.g]; Object.assign(p, { block: id, flip: twin(q, p.slot), fabric: HOLD }); } });
   setTab("blocks"); openBlock(id); toast(`${blockOf(id).name}: piece it here, then go back to the quilt`);
 }
+/* ---------- auto-adjust ---------- */
+const shapesOf = (d) => new Map(d.pieces.map((p) => [p.id, p.shape]));
+/** After a size change on the quilt itself: neighbors slide to keep touching and the quilt's size follows. */
+function autoAdjust(was) {
+  const q = doc.open ? doc.home : doc; if (!doc.auto || doc.set?.on) return ""; const r = reflow(q, was, q.outline, uid); if (!r) return "";
+  return r.capped ? "The pieces are now wider than the largest quilt, 120 inches" : `Quilt is now ${long(q.outline.w)} × ${long(q.outline.h)} in`;
+}
+function flipAuto() { commit(() => { if (doc.auto) delete doc.auto; else doc.auto = true; }); toast(!doc.auto ? "Auto-adjust off: other pieces stay put" : doc.set?.on ? "Auto-adjust on. It waits while Repeat blocks is on" : "Auto-adjust on: when a block changes size, its neighbors and the quilt follow"); }
 function sizeBlock(id, w, h) { // every placed copy follows
   if (doc.set && doc.set.main === id) { const L = layout(doc.set, w, h); if (doc.set.on && !fits(L)) { tooBig(L); return false; } }
-  let lost = 0; commit(() => {
-    Object.assign(doc.blocks.find((b) => b.id === id), { w, h }); doc.block = { w, h }; Object.assign(doc.outline, { w, h });
+  let lost = 0, said = ""; commit(() => {
+    const was = shapesOf(doc.home || doc); Object.assign(doc.blocks.find((b) => b.id === id), { w, h }); doc.block = { w, h }; Object.assign(doc.outline, { w, h });
     for (const scene of [doc, doc.home, ...doc.blocks]) for (const p of scene?.pieces || []) if (p.block === id) p.shape = rectId(w, h);
-    if (doc.set) { lost = cleanSet(doc.set, doc.blocks); fitOutline(); }
-  }); fit(); if (lost) toast("Blocks of another size were taken out of the repeat"); return true;
+    if (doc.set) { lost = cleanSet(doc.set, doc.blocks); fitOutline(); } said = autoAdjust(was);
+  }); fit(); if (said) toast(said); if (lost) toast("Blocks of another size were taken out of the repeat"); return true;
 }
 function newBlock() { unhand(); if (askName(newBlock)) return; let id; commit(() => (id = addBlock())); setTab("blocks"); openBlock(id); toast("New block. Set its size at the top right"); }
 function copyBlock() { unhand(); if (askName(copyBlock)) return; let id; commit(() => (id = addBlock(sceneOf(doc), { w: doc.outline.w, h: doc.outline.h }, (doc.blocks.find((b) => b.id === doc.open).name + " copy").slice(0, 40)))); openBlock(id); toast("This is the copy. The first one is unchanged"); }
@@ -699,7 +709,7 @@ $("shapePop").addEventListener("click", (e) => {
   const b = e.target.closest("[data-s]"), i = +$("shapePop").dataset.i, q = mine[i]; if (!b || !q) return; closePops();
   if (b.dataset.s === "edit") return startEdit(q.id, doc.pieces.find((p) => p.shape === q.id)); if (hand && hand.shape === q.id) hand = null; mine.splice(i, 1); keep(MINE, mine); if (shape === q.id) { drawn = null; shape = mine[0]?.id || paper; } panel(); refresh(); toast(`${q.name} removed from My shapes. Pieces already cut from it stay`);
 });
-$("gridBtn").onclick = toggleGrid; $("snapBtn").onclick = toggleSnap; $("drawShut").onclick = () => (tool ? setTool(null) : toggleGrid()); $("editDone").onclick = () => setTool(null);
+$("autoBtn").onclick = flipAuto; $("gridBtn").onclick = toggleGrid; $("snapBtn").onclick = toggleSnap; $("drawShut").onclick = () => (tool ? setTool(null) : toggleGrid()); $("editDone").onclick = () => setTool(null);
 for (const [id, k] of [["gridKind", "kind"], ["gridSize", "size"], ["gridAcross", "across"], ["gridDown", "down"], ["lenKind", "len"]]) $(id).addEventListener("change", (e) => { typed = ""; const v = e.target.value; e.target.blur(); setPen({ [k]: v }); });
 $("lenType").addEventListener("input", (e) => { typed = e.target.value; refresh(); }); $("lenPicks").addEventListener("click", (e) => { const b = e.target.closest("[data-len]"); if (b) setPen({ pick: +b.dataset.len }); });
 
@@ -740,7 +750,7 @@ function panel() {
   $("matchVal").textContent = match ? "On" : "Off"; $("stepVal").textContent = step ? step + "°" : "Off";
   $("trashBtn").classList.toggle("on", trash); $("trashVal").textContent = trash ? "On" : "Off";
   drawBlocks(); $("quilt").classList.toggle("inBlock", !!doc.open); $("quiltTitle").textContent = doc.open ? "Block" : "Quilt"; $("toolsName").textContent = doc.open ? "Block tools" : "Quilt tools"; $("bindChip").style = doc.binding ? chip(doc.binding.fabric) : ""; $("bindVal").textContent = doc.binding ? "Change" : "None";
-  $("outlineVal").textContent = doc.outline.on ? "On" : "Off";
+  $("autoVal").textContent = doc.auto ? "On" : "Off"; $("outlineVal").textContent = doc.outline.on ? "On" : "Off";
   for (const [i, k] of [["outW", "w"], ["outH", "h"], ["outA", "a"]]) if (document.activeElement !== $(i)) $(i).value = +(doc.outline[k] || 0).toFixed(2);
   $("bgChip").style = chip(doc.bg); $("count").textContent = allCount(); savedLine(); warn(); keys();
   if (boxNew && $("keys").getBoundingClientRect().top < $("drawBox").getBoundingClientRect().bottom + 6) $("keys").classList.add("shut"); boxNew = false;
@@ -804,7 +814,7 @@ $("menu").addEventListener("change", (e) => {
   if (e.target.dataset.paper !== undefined) { const id = menuFor.id; resizePaper(targets(), readInches(e.target.value)); return pieceMenu(doc.pieces.find((p) => p.id === id), ...menuPos()); }
   if (e.target.dataset.size) {
     const id = rectId(...[...$("menu").querySelectorAll("[data-size]")].map((q) => +q.value)), keep = menuFor.id, ids = targets().filter((p) => isRect(p.shape)).map((p) => p.id);
-    if (!rectSize(id)) toast("Rectangles can be 0.5 to 120 inches"); else commit(() => doc.pieces.forEach((p) => { if (ids.includes(p.id)) p.shape = id; }));
+    if (!rectSize(id)) toast("Rectangles can be 0.5 to 120 inches"); else { let said = ""; commit(() => { const was = shapesOf(doc); doc.pieces.forEach((p) => { if (ids.includes(p.id)) p.shape = id; }); if (!doc.open) said = autoAdjust(was); }); if (said) toast(said); }
     return pieceMenu(doc.pieces.find((p) => p.id === keep), ...menuPos());
   }
   if (e.target.type === "color") paint(e.target.value); });
