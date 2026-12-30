@@ -184,3 +184,10 @@ test("shuffled cutouts stay on the photo and spread out better than chance", () 
   let ours = 0, chance = 0; for (let i = 0; i < 40; i++) { const s = scatter(P, W, H); assert.ok(s.every((q) => q.a === 30 || q.a === 210)); ours += gap(s); chance += gap(P.map(() => ({ u: Math.random(), v: Math.random(), a: Math.random() < 0.5 ? 30 : 210 }))); }
   assert.ok(ours > chance * 1.2, `${ours / chance}`);
 });
+
+test("trading fabrics keeps the counts, always changes something, and brings the cutout along", async () => {
+  const { trade } = await import("../site/geom.js"), mk = (fabric, i, shape = "d45", side = 2) => ({ fabric, shape, side, u: i / 10, v: i / 20, a: i }), list = ["r", "r", "r", "b", "g"].map((f, i) => mk(f, i)), count = (l) => l.map((p) => p.fabric).sort().join();
+  for (let i = 0; i < 300; i++) { const got = trade(list); assert.equal(count(got), count(list)); assert.ok(got.some((c, k) => c.fabric !== list[k].fabric)); for (const c of got) assert.ok(list.some((p) => p.fabric === c.fabric && p.u === c.u && p.v === c.v && p.a === c.a)); }
+  for (let i = 0; i < 50; i++) assert.deepEqual(trade([mk("r", 1), mk("b", 2)]).map((c) => c.fabric), ["b", "r"]);
+  assert.deepEqual(trade([mk("r", 1), mk("b", 2, "square")]), [{ fabric: "b" }, { fabric: "r" }]); assert.equal(trade([mk("r", 1), mk("r", 2)]), null); assert.equal(trade([]), null);
+});

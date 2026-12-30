@@ -284,6 +284,12 @@ export function guides(w, h, a = 0) {
   const c = cos(a), s = sin(a), at = (gx, gy, gw, gh) => { const x = gx * (w / 2 + 0.5), y = gy * (h / 2 + 0.5); return { shape: rectId(gw, gh), x: x * c - y * s, y: x * s + y * c, rot: mod(90 + a, 360), side: 1, guide: [-gx * c + gy * s, -gx * s - gy * c] }; };
   return [at(-1, 0, 1, h), at(1, 0, 1, h), at(0, -1, w, 1), at(0, 1, w, 1)];
 }
+/** Deals the fabrics of some pieces out among them again, always changing something. A cutout travels with its fabric between pieces of one shape and size. */
+export function trade(pieces, random = Math.random) {
+  if (new Set(pieces.map((p) => p.fabric)).size < 2) return null; let order;
+  do { order = [...pieces]; for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; } } while (order.every((q, i) => q.fabric === pieces[i].fabric));
+  return order.map((q, i) => { const p = pieces[i], alike = q.shape === p.shape && q.side === p.side; return { fabric: q.fabric, ...(alike && { u: q.u, v: q.v, a: q.a || 0 }) }; });
+}
 /**
  * New cutout spots for pieces of one fabric photo W x H inches, spread out so few look alike: each piece takes the
  * best of several random spots, away from the ones already used. Half may be cut upside down for more variety.
