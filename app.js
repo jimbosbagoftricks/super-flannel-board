@@ -3,13 +3,14 @@ import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, 
 import { reflow } from "./reflow.js";
 import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
+import { keepSafe, readSafe } from "./safe.js";
 import { STOCK, cutList, backing, bindingStrips, frac, cutText } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.34.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.35.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
-const blank = () => ({ v: 1, name: "First quilt", side: 2, pieces: [], groups: {}, bg: "#efe4cf", outline: { on: true, w: 24, h: 24 }, widths: {}, blocks: [], block: { w: 12, h: 12 }, set: null, binding: null });
+const blank = () => ({ v: 1, pid: uid(), name: "First quilt", side: 2, pieces: [], groups: {}, bg: "#efe4cf", outline: { on: true, w: 24, h: 24 }, widths: {}, blocks: [], block: { w: 12, h: 12 }, set: null, binding: null, cuts: {} });
 
 let doc = blank(), undo = [], redo = [], bad = new Set();
 let hand = null, ghosts = [], land = null, hover = null, menuFor = null, menuWhole = true;
@@ -20,7 +21,8 @@ let current = "dragons-red", shape = "d45", drag = null, trash = false; // trash
 
 /* ---------- document ---------- */
 const snapDoc = () => JSON.stringify(doc);
-function store() { try { localStorage.setItem(KEY, snapDoc()); } catch { toast("Could not autosave. Use Save to keep a file."); } }
+const STAMP = KEY + "-at"; // when the autosave was made, to tell which of the two copies is newer
+function store() { const text = snapDoc(), at = Date.now(); keepSafe({ at, text }); try { localStorage.setItem(KEY, text); localStorage.setItem(STAMP, at); } catch { toast("Could not autosave. Use Save to keep a file."); } }
 function after() {
   bad = new Set(); const P = doc.pieces;
   for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (overlaps(P[i], P[j])) { bad.add(P[i].id); bad.add(P[j].id); }
@@ -34,8 +36,9 @@ function travel(from, to, word) {
   if (hand?.from) return cancelHand();
   const step = tool === "edit" && word === "undo" && edit.past.length; if (step) { if (!editBack()) { panel(); return refresh(); } } else if (tool === "edit") setTool(null);
   if (!from.length) return toast("Nothing to " + word);
-  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); doc = JSON.parse(from.pop()); closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (!step) followBoard(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
+  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); const { pid, cuts } = doc; doc = JSON.parse(from.pop()); if (doc.pid === pid) doc.cuts = cuts; /* cutting cannot be undone */ closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (!step) followBoard(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
 }
+const MOSTCUT = 99999;
 let lost = 0; // pieces the last design read had to leave out
 function validate(d) { // repairs what it can: one bad piece must never cost the whole design
   lost = 0;
@@ -70,6 +73,7 @@ function validate(d) { // repairs what it can: one bad piece must never cost the
   const inside = (id, seen) => { if (seen.includes(id)) throw 0; for (const p of (id === out.open ? out : out.blocks.find((b) => b.id === id)).pieces) if (p.block) inside(p.block, [...seen, id]); };
   for (const b of out.blocks) inside(b.id, []); // a block can never hold itself
   if (d.auto === true) out.auto = true;
+  if (d.cuts && typeof d.cuts === "object") for (const [k, n] of Object.entries(d.cuts)) if (Number.isInteger(n) && n > 0 && n <= MOSTCUT && k.length < 2000 && k.split("|").length === 5) { const [f, ...rest] = k.split("|"), key = [fab(f), ...rest].join("|"); out.cuts[key] = Math.min(MOSTCUT, (out.cuts[key] || 0) + n); }
   if (d.binding) out.binding = { show: clamp(d.binding.show, 0.125, 1, 0.25), cut: clamp(d.binding.cut, 1, 4, 2.5), fabric: fab(d.binding.fabric) };
   return out;
 }
@@ -1086,17 +1090,18 @@ function listData() {
     for (const q of L.rects) all.push(part(q.label, q.w, q.h, q.fabric));
     for (const q of triSquares(L.tris, w, prefs.seam)) for (let i = 0; i < q.n; i++) all.push(part(q.label, q.size, q.size, doc.set.fab, true));
   }
-  const l = cutList(all, prefs.seam, prefs.stock), hidden = L ? o.w <= L.W + 0.01 && o.h <= L.H + 0.01 : !o.a && blockFacts(doc.pieces, o.w, o.h).covered;
+  const l = cutList(all, prefs.seam, prefs.stock, doc.open ? {} : doc.cuts), hidden = L ? o.w <= L.W + 0.01 && o.h <= L.H + 0.01 : !o.a && blockFacts(doc.pieces, o.w, o.h).covered;
   const notes = [];
   if (bad.size) notes.push(`${many(bad.size, "overlapping piece")} still counted. Fix the red ones first.`);
   if (over) notes.push(`${many(over, "piece")} reach past the outline. They are counted whole, to be trimmed after sewing.`);
   notes.push(...blockNotes);
   if (l.fabrics.some((f) => f.rows.some((q) => cutText(q).includes("°")))) notes.push("Cut intervals: trim the end of the strip to the angle first, then measure along the strip's long edge. Take every mark from that same end so small errors don't add up.");
+  if (doc.open) notes.push("Already-cut counts belong to the whole quilt. Close the block to see them.");
   notes.push("Amounts have nothing extra for mistakes, and cutting around chosen motifs takes more fabric than strips.");
   const bind = doc.binding && !doc.open && o.on ? bindingStrips(o.w, o.h, doc.binding.cut) : null;
   return { ...l, notes, counts, bind, total: allCount(), any: all.length > 0, hidden, title: doc.open ? `${blockOf(doc.open).name}, one block` : doc.name, back: o.on && !hidden ? backing(o.w, o.h, prefs.seam) : null };
 }
-const buy = (f) => [f.quarters && many(f.quarters, "fat quarter"), f.yards && `${frac(f.yards)} yd`].filter(Boolean).join(" + ") || "See cut";
+const buy = (f) => !f.left ? "All cut" : [f.quarters && many(f.quarters, "fat quarter"), f.yards && `${frac(f.yards)} yd`].filter(Boolean).join(" + ") || "See cut";
 const partName = (q, l) => q.label || (isPoly(q.shape) ? templateName(q.shape, l) : shapeOf(q.shape).name + (sized(q.shape) ? "" : `, ${long(q.side)} in`)) + (q.back ? ` (${q.n - q.back} as drawn, ${q.back} reversed)` : "");
 const templateName = (id, l) => saved(id)?.name || "Shape " + String.fromCharCode(65 + (l.templates.findIndex((t) => t.shape === id) % 26));
 /** 4.5 -> 4 1/2, but 2.83 stays a decimal because no eighth is close enough. */
@@ -1107,33 +1112,53 @@ function templatePicture(t) {
   return `<svg class="template" viewBox="${(Math.min(...xs) * k - 32).toFixed(1)} ${(Math.min(...ys) * k - 22).toFixed(1)} ${(w * k + 64).toFixed(1)} ${(h * k + 44).toFixed(1)}" width="${Math.round(w * k + 64)}"><polygon points="${pts(edge)}"/><polygon class="seam" points="${pts(seam)}"/>${labels}</svg>`;
 }
 const bindText = (b) => `${fabName(doc.binding.fabric)}: ${many(b.count, "strip")}, ${frac(b.cut)} in wide, joined to ${b.length} in, from ${frac(b.yards)} yd`;
-const how = (q) => (q.join ? `${many(q.count, "strip")}, ${frac(q.height)} in wide, joined end to end` : q.big ? "Wider than 42 in fabric: join panels" : `${many(q.count, "strip")}, ${frac(q.height)} in wide, ${q.per} per strip`);
+const cutSoFar = (q) => q.tally.reduce((a, t) => a + t.done, 0);
+const leftText = (q) => { const extra = q.tally.reduce((a, t) => a + Math.max(0, t.done - t.n), 0); return [q.left ? `${q.left} left` : "All cut", extra && `${extra} extra`].filter(Boolean).join(", "); };
+const tallyBox = (key, done, name) => `<input class="tally" data-tally="${esc(key)}" value="${done || ""}" placeholder="0" inputmode="numeric" maxlength="7" autocomplete="off" aria-label="${esc(name)}, already cut">`;
+const unusedName = (q) => q.label || (isPoly(q.shape) ? mine.find((m) => form(m.id) === q.shape)?.name || "Drawn shape" : shapeOf(q.shape) ? partName(q) : "Piece");
+/** "12" is the count so far; "+6" adds six to it. */
+function setTally(box) {
+  const s = box.value.trim(), was = doc.cuts[box.dataset.tally] || 0, n = !s ? 0 : /^\d+$/.test(s) ? +s : /^[+-]\s*\d+$/.test(s) ? was + +s.replace(/\s/g, "") : NaN;
+  if (!(n >= 0 && n <= MOSTCUT)) toast("Type how many are cut so far, or +6 to add six");
+  else if (n !== was) { if (n) doc.cuts = { ...doc.cuts, [box.dataset.tally]: n }; else { const { [box.dataset.tally]: _, ...rest } = doc.cuts; doc.cuts = rest; } store(); savedLine(); }
+  box.value = doc.cuts[box.dataset.tally] || "";
+}
+/** Take in a count that is still being typed. */
+const endTally = () => { const box = document.activeElement; if (box?.dataset?.tally) { setTally(box); box.blur(); } };
+const how = (q) => (!q.left ? "all cut" : q.join ? `${many(q.count, "strip")}, ${frac(q.height)} in wide, joined end to end` : q.big ? "Wider than 42 in fabric: join panels" : `${many(q.count, "strip")}, ${frac(q.height)} in wide, ${q.per} per strip`);
 function openList() { if (hand?.from) cancelHand(); hand = null; trash = false; closePops(); $("list").hidden = false; panel(); refresh(); drawList(); $("listClose").focus(); }
-function closeList() { $("list").hidden = true; refresh(); }
+function closeList() { endTally(); $("list").hidden = true; refresh(); }
 function drawList() {
-  const l = listData(), b = l.back;
+  const l = listData(), b = l.back, started = l.fabrics.some((f) => f.left < f.n), top = $("listBody").scrollTop; $("listTally").hidden = !!doc.open || !l.any && !l.unused.length;
   $("listSeam").value = prefs.seam; $("listStock").value = prefs.stock;
   $("listTitle").textContent = `${l.title} cut list`;
-  $("listSub").textContent = `${many(l.total, "piece")}, cut in strips across the fabric. Every size here includes the ${frac(prefs.seam)} in seam allowance on all sides.`;
-  $("listBody").innerHTML = !l.any ? "<p>Nothing on the board yet.</p>" : `
-    <table><thead><tr><th colspan="2">Fabric</th><th>Pieces</th><th>Cut</th><th>You need</th></tr></thead><tbody>${l.fabrics.map((f) => f.rows.map((q, i) => `<tr class="${i ? "" : "first"}">${i ? "" : `<td rowspan="${f.rows.length}"><i class="chip" style="${chip(f.fabric)}"></i></td><td rowspan="${f.rows.length}">${fabName(f.fabric)}</td>`}
-      <td><span class="cell">${shapeIcon(q.shape)}<span><b>${q.n}</b> ${esc(partName(q, l))}</span></span></td><td>${q.cut ? `<b>${q.cut.map(frac).join(" × ")} in</b> each<br><small>${how(q)}${q.raw ? "" : ", seams included"}</small>` : `${many(q.count, "strip")}, <b>${frac(q.height)} in</b> wide<br><small>${q.per} per strip, seams included</small>`}${cutText(q) ? `<div class="every"><b>Cut interval:</b> ${cutText(q)}</div>` : ""}</td>${i ? "" : `<td rowspan="${f.rows.length}"><b>${buy(f)}</b></td>`}</tr>`).join("")).join("")}</tbody></table>
+  $("listSub").textContent = `${many(l.total, "piece")}, cut in strips across the fabric. Every size here includes the ${frac(prefs.seam)} in seam allowance on all sides.${started ? " Strips and amounts are for what is left to cut." : ""}`;
+  $("listBody").innerHTML = `${!l.any ? "<p>Nothing on the board yet.</p>" : `
+    <table><thead><tr><th colspan="2">Fabric</th><th>Pieces</th><th>Cut</th>${doc.open ? "" : "<th>Already cut</th>"}<th>You need</th></tr></thead><tbody>${l.fabrics.map((f) => f.rows.map((q, i) => `<tr class="${i ? "" : "first"}">${i ? "" : `<td rowspan="${f.rows.length}"><i class="chip" style="${chip(f.fabric)}"></i></td><td rowspan="${f.rows.length}">${fabName(f.fabric)}</td>`}
+      <td><span class="cell">${shapeIcon(q.shape)}<span><b>${q.n}</b> ${esc(partName(q, l))}</span></span></td><td>${!q.left && !q.cut ? "All cut" : q.cut ? `<b>${q.cut.map(frac).join(" × ")} in</b> each<br><small>${how(q)}${q.raw ? "" : ", seams included"}</small>` : `${many(q.count, "strip")}, <b>${frac(q.height)} in</b> wide<br><small>${q.per} per strip, seams included</small>`}${cutText(q) ? `<div class="every"><b>Cut interval:</b> ${cutText(q)}</div>` : ""}</td>${doc.open ? "" : `<td class="tallies">${q.tally.map((t) => `<label>${tallyBox(t.key, t.done, `${fabName(f.fabric)}, ${partName(q, l)}${t.reversed ? ", reversed" : ""}`)}${q.tally.length > 1 ? ` <small>${t.reversed ? "reversed" : "as drawn"}</small>` : ""}</label>`).join("")}${cutSoFar(q) ? `<small>${leftText(q)}</small>` : ""}</td>`}${i ? "" : `<td rowspan="${f.rows.length}"><b>${buy(f)}</b></td>`}</tr>`).join("")).join("")}</tbody></table>`}
+    ${l.unused.length ? `<h4>Cut, but not in the design now</h4><p>These counts stay with the project in case the design changes back. Set one to 0 to drop it.</p>${l.unused.map((q) => `<p class="tallies">${tallyBox(q.key, q.done, unusedName(q))} ${fabName(q.fabric)}, ${esc(unusedName(q))}</p>`).join("")}` : ""}${!l.any ? "" : `
     ${b ? `<h4>Background</h4><p><i class="chip" style="${chip(doc.bg)}"></i> ${fabName(doc.bg)}: cut ${b.panels > 1 ? `${b.panels} joined panels to make ` : ""}<b>${frac(b.w)} × ${frac(b.h)} in</b>, from ${frac(b.yards)} yd of 42 in fabric${l.fabrics.some((f) => f.fabric === doc.bg) ? ", on top of the pieces above" : ""}.</p>` : l.hidden ? "" : "<h4>Background</h4><p>Turn the outline on to size the background.</p>"}
     ${l.bind ? `<h4>Binding</h4><p><i class="chip" style="${chip(doc.binding.fabric)}"></i> ${bindText(l.bind)}. Not included in the amounts above.</p>` : ""}
     ${l.counts.length ? `<h4>Blocks to make</h4><p>${l.counts.map(([n, k]) => `<b>${k}</b> ${esc(n)}`).join("<br>")}</p>` : ""}
-    ${l.templates.length ? `<h4>Templates for drawn shapes</h4><p>Cut on the solid line, sew on the dashed line. Lengths are finished inches along the dashed line. These pictures are not full size.</p><div class="templates">${l.templates.map((t) => `<figure>${templatePicture(t)}<figcaption><b>${esc(templateName(t.shape, l))}</b>: ${t.back ? `cut ${t.n - t.back}, and ${t.back} reversed` : `cut ${t.n}`}<br>${frac(t.w)} × ${frac(t.h)} in with seams</figcaption></figure>`).join("")}</div>` : ""}
+    ${l.templates.length ? `<h4>Templates for drawn shapes</h4><p>Cut on the solid line, sew on the dashed line. Lengths are finished inches along the dashed line. These pictures are not full size.</p><div class="templates">${l.templates.map((t) => `<figure>${templatePicture(t)}<figcaption><b>${esc(templateName(t.shape, l))}</b>: ${t.back ? `cut ${t.left - t.leftBack}, and ${t.leftBack} reversed` : `cut ${t.left}`}${t.left < t.n ? ` more, of ${t.n}` : ""}<br>${frac(t.w)} × ${frac(t.h)} in with seams</figcaption></figure>`).join("")}</div>` : ""}
     ${l.papers.length ? `<h4>Paper templates</h4><p>Finished size, no seam allowance.<br>${l.papers.map((p) => `<b>${p.n}</b> ${shapeOf(p.shape).name}, ${long(p.side)} in${p.shape === "kite" ? " (six make a hexagon)" : ""}`).join("<br>")}</p>` : ""}
-    <h4>Notes</h4><ul>${l.notes.map((n) => `<li>${n}</li>`).join("")}</ul>`;
+    <h4>Notes</h4><ul>${l.notes.map((n) => `<li>${n}</li>`).join("")}</ul>`}`; $("listBody").scrollTop = top;
 }
 function listText() {
   const l = listData(), b = l.back;
-  return [`${l.title} cut list`, `${l.total} pieces. Cut sizes include ${frac(prefs.seam)} in seam allowance on all sides.`, "", ...l.fabrics.flatMap((f) => [`${fabName(f.fabric)}: ${buy(f)}`, ...f.rows.map((q) => `  ${q.n} ${partName(q, l)}: ${q.cut ? `cut ${q.cut.map(frac).join(" x ")} in each. ` : ""}${how(q)}${cutText(q) ? `. Cut interval: ${cutText(q)}` : ""}`)]),
-    ...(b ? ["", `Background, ${fabName(doc.bg)}: ${frac(b.w)} x ${frac(b.h)} in${b.panels > 1 ? ` from ${b.panels} joined panels` : ""}, ${frac(b.yards)} yd`] : []), ...(l.bind ? ["", `Binding, ${bindText(l.bind)}`] : []), ...(l.counts.length ? ["", "Blocks to make:", ...l.counts.map(([n, k]) => `  ${k} ${n}`)] : []), ...(l.templates.length ? ["", "Templates for drawn shapes (size with seams):", ...l.templates.map((t) => `  ${templateName(t.shape, l)}: ${frac(t.w)} x ${frac(t.h)} in, cut ${t.n - t.back}${t.back ? `, and ${t.back} reversed` : ""}`)] : []), ...(l.papers.length ? ["", "Paper templates (finished size, no seam allowance):"] : []), ...l.papers.map((p) => `  ${p.n} ${shapeOf(p.shape).name}, ${long(p.side)} in`), "", ...l.notes].join("\n");
+  return [`${l.title} cut list`, `${l.total} pieces. Cut sizes include ${frac(prefs.seam)} in seam allowance on all sides.`, "", ...l.fabrics.flatMap((f) => [`${fabName(f.fabric)}: ${buy(f)}`, ...f.rows.map((q) => `  ${q.n} ${partName(q, l)}${cutSoFar(q) ? ` (${cutSoFar(q)} already cut, ${q.left} left)` : ""}: ${q.cut && q.left ? `cut ${q.cut.map(frac).join(" x ")} in each. ` : ""}${how(q)}${cutText(q) ? `. Cut interval: ${cutText(q)}` : ""}`)]),
+    ...(b ? ["", `Background, ${fabName(doc.bg)}: ${frac(b.w)} x ${frac(b.h)} in${b.panels > 1 ? ` from ${b.panels} joined panels` : ""}, ${frac(b.yards)} yd`] : []), ...(l.bind ? ["", `Binding, ${bindText(l.bind)}`] : []), ...(l.counts.length ? ["", "Blocks to make:", ...l.counts.map(([n, k]) => `  ${k} ${n}`)] : []), ...(l.templates.length ? ["", "Templates for drawn shapes (size with seams):", ...l.templates.map((t) => `  ${templateName(t.shape, l)}: ${frac(t.w)} x ${frac(t.h)} in, cut ${t.left - t.leftBack}${t.back ? `, and ${t.leftBack} reversed` : ""}`)] : []), ...(l.papers.length ? ["", "Paper templates (finished size, no seam allowance):"] : []), ...l.papers.map((p) => `  ${p.n} ${shapeOf(p.shape).name}, ${long(p.side)} in`), "", ...l.notes].join("\n");
 }
 $("listClose").onclick = closeList;
+$("listBody").addEventListener("change", (e) => { if (e.target.dataset.tally) setTally(e.target); });
+$("listBody").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.dataset.tally) refreshList(); });
+$("listTally").onclick = () => refreshList();
+function refreshList() { endTally(); drawList(); toast("Cut list refreshed. Counts are saved with this project"); }
+addEventListener("beforeprint", () => { if (!$("list").hidden) { endTally(); drawList(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { const box = document.activeElement; if (box?.dataset?.tally) setTally(box); else if (box === $("name")) box.blur(); } }); // nothing half typed is lost when the window goes away
 for (const [id, k] of [["listSeam", "seam"], ["listStock", "stock"]]) $(id).addEventListener("change", (e) => { prefs[k] = k === "seam" ? +e.target.value : e.target.value; try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} drawList(); });
-$("listPrint").onclick = () => print();
-$("listCopy").onclick = async () => { try { await navigator.clipboard.writeText(listText()); toast("Cut list copied"); } catch { toast("Could not copy"); } };
+$("listPrint").onclick = () => { endTally(); drawList(); print(); };
+$("listCopy").onclick = async () => { endTally(); drawList(); try { await navigator.clipboard.writeText(listText()); toast("Cut list copied"); } catch { toast("Could not copy"); } };
 
 /* ---------- files ---------- */
 function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
@@ -1148,6 +1173,7 @@ async function choosePlace(id, name, description, accept) {
 }
 async function writeTo(handle, data) { const w = await handle.createWritable(); await w.write(data); await w.close(); }
 async function save(elsewhere = false) {
+  endTally();
   if (hand?.from) cancelHand(); if (cut) closeCut(true);
   const text = fileText(), name = slug() + ".quilt.json";
   try {
@@ -1274,6 +1300,8 @@ addEventListener("resize", () => { refresh(); drawCut(); });
 
 /* ---------- start ---------- */
 const ASIDE = KEY + "-unreadable", untouched = (d) => !d.pieces.length && !d.blocks.length && !d.open, leftOut = () => lost && toast(`${many(lost, "piece")} could not be read and ${lost === 1 ? "was" : "were"} left out`);
+const safe = await readSafe(); // newer than the ordinary autosave only when the browser or computer went down before writing that one
+if (safe?.text && safe.at > (+localStorage.getItem(STAMP) || 0)) try { validate(JSON.parse(safe.text)); localStorage.setItem(KEY, safe.text); localStorage.setItem(STAMP, safe.at); } catch {}
 try { const s = localStorage.getItem(KEY); if (s) { doc = validate(JSON.parse(s)); if (lost) localStorage.setItem(ASIDE, s); leftOut(); } } catch { localStorage.setItem(ASIDE, localStorage.getItem(KEY) || ""); toast("The last design could not be read. A copy was kept."); }
 // a design an earlier version set aside comes back, unless something newer is on the board
 if (untouched(doc)) try { const s = localStorage.getItem(ASIDE), d = s && validate(JSON.parse(s)); if (d && !untouched(d)) { doc = d; localStorage.setItem(KEY, snapDoc()); localStorage.removeItem(ASIDE); toast(`${doc.name} is back`); } } catch {}

@@ -105,7 +105,7 @@ b{font-weight:600}
 #cutTools p{margin:6px 0 0;color:var(--dim)}
 #cutTools .row{justify-content:flex-end;margin-top:10px}
 #cutDone{background:var(--hot);color:#221a08;font-weight:600}
-#listBox{width:min(680px,calc(100vw - 32px));max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:#f6f0e2;color:#25302d;border-radius:12px;padding:18px 20px;box-shadow:0 10px 36px rgba(0,0,0,.5);user-select:text}
+#listBox{width:min(780px,calc(100vw - 32px));max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:#f6f0e2;color:#25302d;border-radius:12px;padding:18px 20px;box-shadow:0 10px 36px rgba(0,0,0,.5);user-select:text}
 #listBox h3{margin:0;font-size:19px}#listBox h4{margin:16px 0 4px;font-size:14px}#listBox p{margin:2px 0;color:#4b5a55}#listBox b{color:#25302d}
 #listTools{display:flex;flex-wrap:wrap;gap:8px 20px;margin:10px 0}
 #listBox select{font:inherit;color:inherit;background:#fff;border:1px solid #b9b3a2;border-radius:5px;padding:4px 6px}
@@ -133,3 +133,5 @@ b{font-weight:600}
 @media (max-width:1000px){#status{top:10px;bottom:auto;left:248px;width:238px;transform:none;white-space:normal}}
 #sizeField{margin:-4px 0 10px}#sizeField .field{margin:0 0 5px}#sizePicks button{padding:4px 0;min-width:0}#sizeNote{margin:5px 0 0;font-size:12px;opacity:.75}#sizeType,#menu [data-paper]{width:64px;text-align:right}
 #list .every{margin-top:3px;font-size:13px}
+#list .tallies label{display:block;white-space:nowrap}#list .tally{width:58px;font:inherit;color:inherit;background:#fff;border:1px solid #b9b3a2;border-radius:5px;padding:4px 6px;text-align:right}#list p.tallies{margin:4px 0}#listEnd #listTally{background:#f0b445;color:#221a08;font-weight:600;margin-right:auto}#listTally[hidden]{display:none}
+@media print{#list .tally{border-width:0 0 1px;border-radius:0}#list .tally::placeholder{color:transparent}}
