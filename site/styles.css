@@ -135,3 +135,4 @@ b{font-weight:600}
 #list .every{margin-top:3px;font-size:13px}
 #list .tallies label{display:block;white-space:nowrap}#list .tally{width:58px;font:inherit;color:inherit;background:#fff;border:1px solid #b9b3a2;border-radius:5px;padding:4px 6px;text-align:right}#list p.tallies{margin:4px 0}#listEnd #listTally{background:#f0b445;color:#221a08;font-weight:600;margin-right:auto}#listTally[hidden]{display:none}
 @media print{#list .tally{border-width:0 0 1px;border-radius:0}#list .tally::placeholder{color:transparent}}
+#recentPop{width:300px;max-height:min(520px,70vh);overflow-y:auto}.project{display:flex;gap:4px;margin-top:4px}.project [data-project]{flex:1;min-width:0;text-align:left;padding:6px 8px}.project b,.project span{display:block;overflow:hidden;text-overflow:ellipsis}.project span{font-size:12px;color:var(--dim)}.project [data-project]:disabled{opacity:.6;cursor:default}
