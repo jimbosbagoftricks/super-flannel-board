@@ -18,7 +18,7 @@
   <strong>Super Flannel Board</strong>
   <input id="name" aria-label="Design name" maxlength="60" spellcheck="false">
   <div class="row">
-    <button data-act="new">New</button><button data-act="open">Open</button><button data-act="undo" title="Undo (Ctrl+Z)">Undo</button><button data-act="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button data-act="new">New</button><button data-act="open">Open</button><button data-act="recent" id="recentBtn">Recent</button><button data-act="undo" title="Undo (Ctrl+Z)">Undo</button><button data-act="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
     <button data-act="save" title="Save to the same file (Ctrl+S)">Save</button><button data-act="saveas" title="Choose a file (Ctrl+Shift+S)">Save as</button><button data-act="image" title="Save a picture of the quilt">Picture</button>
   </div>
   <div id="saved"></div>
@@ -92,6 +92,7 @@
 <div class="pop" id="menu" role="dialog" aria-label="Piece menu" hidden></div>
 <div class="pop" id="shapePop" role="dialog" aria-label="Shape" hidden></div>
 <div class="pop" id="bgPop" role="dialog" aria-label="Background" hidden></div>
+<div class="pop" id="recentPop" role="dialog" aria-label="Recent projects" hidden></div>
 <div class="pop" id="toolsPop" role="dialog" aria-label="Tools" hidden></div>
 <div class="pop" id="rolePop" role="dialog" aria-label="Fabric" hidden></div>
 <div class="pop" id="cellPop" role="dialog" aria-label="Block menu" hidden></div>

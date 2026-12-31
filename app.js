@@ -3,10 +3,10 @@ import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, 
 import { reflow } from "./reflow.js";
 import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
-import { keepSafe, readSafe } from "./safe.js";
+import { keepProject, readProject, allProjects, dropProject, settle, tidy, claim, openIds, inTurn, readOld } from "./projects.js";
 import { STOCK, cutList, backing, bindingStrips, frac, cutText } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.35.1", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.36.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -21,8 +21,13 @@ let current = "dragons-red", shape = "d45", drag = null, trash = false; // trash
 
 /* ---------- document ---------- */
 const snapDoc = () => JSON.stringify(doc);
-const STAMP = KEY + "-at"; // when the autosave was made, to tell which of the two copies is newer
-function store() { const text = snapDoc(), at = Date.now(); keepSafe({ at, text }); try { localStorage.setItem(KEY, text); localStorage.setItem(STAMP, at); } catch { toast("Could not autosave. Use Save to keep a file."); } }
+let file = null;
+let lastText = "", stored = false, pristine = ""; // lastText: the design as last autosaved, never with a piece in midair; pristine: a new project nobody has touched is not kept
+const record = () => ({ id: doc.pid, name: doc.name, n: allCount(), at: Date.now(), text: lastText, file: linkOf(file) });
+function store() {
+  lastText = snapDoc(); if (!stored && lastText === pristine) return; stored = true;
+  if (!keepProject(record())) toast("Could not autosave. Use Save to keep a file."); queueFile();
+}
 function after() {
   bad = new Set(); const P = doc.pieces;
   for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (overlaps(P[i], P[j])) { bad.add(P[i].id); bad.add(P[j].id); }
@@ -36,16 +41,18 @@ function travel(from, to, word) {
   if (hand?.from) return cancelHand();
   const step = tool === "edit" && word === "undo" && edit.past.length; if (step) { if (!editBack()) { panel(); return refresh(); } } else if (tool === "edit") setTool(null);
   if (!from.length) return toast("Nothing to " + word);
-  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); const { pid, cuts } = doc; doc = JSON.parse(from.pop()); if (doc.pid === pid) doc.cuts = cuts; /* cutting cannot be undone */ closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (!step) followBoard(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
+  to.push(snapDoc()); const was = doc.open, big = JSON.stringify(doc.outline); const { pid, cuts } = doc; doc = JSON.parse(from.pop()); doc.pid = pid; doc.cuts = cuts; /* cutting cannot be undone */ closePops(); if (was !== doc.open) { hand = null; reset(); if (doc.open) $("blocks").hidden = false; } after(); if (!step) followBoard(); if (was !== doc.open || big !== JSON.stringify(doc.outline) && doc.set) fit();
 }
 const MOSTCUT = 99999;
+let swapped = false; // the last design read had fabrics this copy of the app does not
 let lost = 0; // pieces the last design read had to leave out
 function validate(d) { // repairs what it can: one bad piece must never cost the whole design
-  lost = 0;
+  lost = 0; swapped = false;
   const num = Number.isFinite;
   if (!d || d.v !== 1 || !Array.isArray(d.pieces) || typeof d.groups !== "object" || !d.groups) throw 0;
   const out = { ...blank(), side: num(d.side) && d.side > 0 ? d.side : 2, name: String(d.name || "Untitled").slice(0, 60) };
-  const fab = (f) => (Object.hasOwn(RENAMED, f) ? RENAMED[f] : FABRICS.some((x) => x.id === f) || /^#[0-9a-f]{6}$/i.test(f) ? f : "#999999");
+  const pick = (f) => (Object.hasOwn(RENAMED, f) ? RENAMED[f] : FABRICS.some((x) => x.id === f) || /^#[0-9a-f]{6}$/i.test(f) ? f : "#999999");
+  const fab = (f) => { const to = pick(f); if (typeof f === "string" && f[0] !== "#" && to[0] === "#") swapped = true; return to; };
   const known = new Map(), clampSize = (v, or) => (num(v) ? Math.min(MOST, Math.max(1, v)) : or); // block id -> size; designs from 0.12 had one size for all
   if (Array.isArray(d.blocks)) for (const b of d.blocks) if (/^\w{1,12}$/.test(b.id) && b.id !== PLAIN) known.set(b.id, { w: clampSize(b.w ?? d.block?.w, 12), h: clampSize(b.h ?? d.block?.h, 12) });
   const scene = (d) => { // the pieces, sets and background of the quilt or of one block
@@ -72,6 +79,7 @@ function validate(d) { // repairs what it can: one bad piece must never cost the
   if (has(d.open) && d.home) { out.open = d.open; out.home = { ...scene(d.home), outline: edges(d.home.outline) }; out.outline = { on: true, ...known.get(d.open), a: 0 }; }
   const inside = (id, seen) => { if (seen.includes(id)) throw 0; for (const p of (id === out.open ? out : out.blocks.find((b) => b.id === id)).pieces) if (p.block) inside(p.block, [...seen, id]); };
   for (const b of out.blocks) inside(b.id, []); // a block can never hold itself
+  out.pid = okId(d.pid) || out.pid;
   if (d.auto === true) out.auto = true;
   if (d.cuts && typeof d.cuts === "object") for (const [k, n] of Object.entries(d.cuts)) if (Number.isInteger(n) && n > 0 && n <= MOSTCUT && k.length < 2000 && k.split("|").length === 5) { const [f, ...rest] = k.split("|"), key = [fab(f), ...rest].join("|"); out.cuts[key] = Math.min(MOSTCUT, (out.cuts[key] || 0) + n); }
   if (d.binding) out.binding = { show: clamp(d.binding.show, 0.125, 1, 0.25), cut: clamp(d.binding.cut, 1, 4, 2.5), fabric: fab(d.binding.fabric) };
@@ -540,7 +548,8 @@ const MINE = "super-flannel-board-shapes", PENS = "super-flannel-board-drawing",
 const isFab = (f) => FABRICS.some((x) => x.id === f) || /^#[0-9a-f]{6}$/i.test(f || "");
 let picking = false, boxNew = false; // picking: the fabric picker is open in the My shapes tab
 let mine = []; // My shapes, kept on this computer: [{ id, name, fabric }], fabric being the last one it was cut from
-try { mine = JSON.parse(localStorage.getItem(MINE)).filter((q) => isPoly(q.id) && shapeOf(q.id)).map((q) => ({ id: q.id, name: String(q.name || "Shape").slice(0, 40), ...(isFab(q.fabric) && { fabric: q.fabric }) })); } catch {}
+const readMine = () => { try { mine = JSON.parse(localStorage.getItem(MINE)).filter((q) => isPoly(q.id) && shapeOf(q.id)).map((q) => ({ id: q.id, name: String(q.name || "Shape").slice(0, 40), ...(isFab(q.fabric) && { fabric: q.fabric }) })); } catch {} };
+readMine(); addEventListener("storage", (e) => { if (e.key === MINE) { readMine(); panel(); } }); // another window changed them
 let pens = { on: { paper: false, blocks: false, shapes: true }, snap: true, kind: "size", size: 1, across: 3, down: 10, len: "pick", pick: 0 };
 const okPens = (q) => ({ always: q.always === true, on: { paper: !!q.on?.paper, blocks: !!q.on?.blocks, shapes: q.on?.shapes !== false }, snap: q.snap !== false, kind: q.kind === "even" ? "even" : "size", size: Math.min(24, Math.max(0.25, +q.size || 1)), across: Math.min(60, Math.max(1, Math.round(+q.across) || 3)), down: Math.min(60, Math.max(1, Math.round(+q.down) || 10)), len: q.len === "type" ? "type" : "pick", pick: LENGTHS.includes(+q.pick) ? +q.pick : 0 });
 try { pens = okPens({ ...pens, ...JSON.parse(localStorage.getItem(PENS)) }); } catch {}
@@ -782,8 +791,8 @@ function keys() {
   const lv = level(), st = $("status"); st.className = "hud " + (trash ? "trash" : lv);
   st.textContent = tool ? toolStatus() : trash ? "Delete tool: click a set to remove it" : !hand && sel.size ? `${many(sel.size, "piece")} selected. Click one of them to move them all` : !hand ? (setOn() ? "Double-click a block to edit it, right-click to change that spot" : "Hand empty. Pick a shape or fabric, or press D") : { full: "Snapping to corners and edges", edge: "Edges only: slide along the line", none: "Snapping off" }[lv];
 }
-let tt; function toast(m) { $("toast").textContent = m; $("toast").classList.add("show"); clearTimeout(tt); tt = setTimeout(() => $("toast").classList.remove("show"), 2200); }
-const pops = ["menu", "shapePop", "toolsPop", "bgPop", "rolePop", "cellPop"], popped = () => pops.some((p) => !$(p).hidden);
+let tt; function toast(m) { $("toast").textContent = m; $("toast").classList.add("show"); clearTimeout(tt); tt = setTimeout(() => $("toast").classList.remove("show"), Math.max(2200, m.length * 60)); }
+const pops = ["menu", "shapePop", "toolsPop", "bgPop", "rolePop", "cellPop", "recentPop"], popped = () => pops.some((p) => !$(p).hidden);
 function closePops() { menuFor = cellFor = role = null; for (const p of pops) $(p).hidden = true; }
 function openAt(el, x, y) { el.hidden = false; const r = el.getBoundingClientRect(); el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px"; el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px"; }
 const palette = (sel) => `<div class="grid">${[...FABRICS, ...PLAINS].map((f) => swatch(f.id, f.id === sel)).join("")}<input type="color" value="${sel[0] === "#" ? sel : "#d8a13a"}" aria-label="Plain color" title="Plain color" style="width:100%;height:auto;aspect-ratio:1"></div>`;
@@ -1155,7 +1164,7 @@ $("listBody").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.ta
 $("listTally").onclick = () => refreshList();
 function refreshList() { endTally(); drawList(); toast("Cut list refreshed. Counts are saved with this project"); }
 addEventListener("beforeprint", () => { if (!$("list").hidden) { endTally(); drawList(); } });
-document.addEventListener("visibilitychange", () => { if (document.hidden) { const box = document.activeElement; if (box?.dataset?.tally) setTally(box); else if (box === $("name")) box.blur(); } }); // nothing half typed is lost when the window goes away
+document.addEventListener("visibilitychange", () => { if (document.hidden) { const box = document.activeElement; if (box?.dataset?.tally) setTally(box); else if (box === $("name")) box.blur(); syncFile(); } }); // nothing half typed is lost when the window goes away
 for (const [id, k] of [["listSeam", "seam"], ["listStock", "stock"]]) $(id).addEventListener("change", (e) => { prefs[k] = k === "seam" ? +e.target.value : e.target.value; try { localStorage.setItem(PREFS, JSON.stringify(prefs)); } catch {} drawList(); });
 $("listPrint").onclick = () => { endTally(); drawList(); print(); };
 $("listCopy").onclick = async () => { endTally(); drawList(); try { await navigator.clipboard.writeText(listText()); toast("Cut list copied"); } catch { toast("Could not copy"); } };
@@ -1163,8 +1172,15 @@ $("listCopy").onclick = async () => { endTally(); drawList(); try { await naviga
 /* ---------- files ---------- */
 function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 const slug = () => doc.name.replace(/[^\w-]+/g, "-").toLowerCase() || "quilt";
-const fileText = () => JSON.stringify(doc, null, 1);
-let file = null; // { handle, name, text, at }: where Save writes, for this window
+/*
+ * file: the file this project is linked to, { handle, name, text, at, mtime, state }. text is the design as last written there, mtime what
+ * the disk said then. state is why autosave cannot write: "ask" needs permission, "changed" something else wrote to it, "gone", "failed".
+ */
+const linkOf = (l) => l && { handle: l.handle, name: l.name, text: l.text, at: l.at, mtime: l.mtime };
+/** The link of a stored project. Loading gives pieces new ids, so a file that was up to date is marked to take the new text (undefined). */
+const relink = (r) => (r?.file?.handle ? { ...linkOf(r.file), text: r.file.text === r.text ? undefined : r.file.text } : null);
+const pretty = (text) => JSON.stringify(JSON.parse(text), null, 1), okId = (id) => (/^\w{4,24}$/.test(id) ? id : null);
+const sameFile = async (a, b) => { try { return !!a && !!b && (a === b || (await a.isSameEntry(b))); } catch { return false; } };
 /** Ask where to put a file. Resolves to a handle, null if cancelled, or undefined if this browser cannot ask. */
 async function choosePlace(id, name, description, accept) {
   if (!window.showSaveFilePicker) return undefined;
@@ -1172,23 +1188,102 @@ async function choosePlace(id, name, description, accept) {
   catch (e) { if (e.name === "AbortError") return null; throw e; }
 }
 async function writeTo(handle, data) { const w = await handle.createWritable(); await w.write(data); await w.close(); }
+async function mayWrite(l, ask) { const o = { mode: "readwrite" }; try { let s = l.handle.queryPermission ? await l.handle.queryPermission(o) : "granted"; if (s !== "granted" && ask) s = await l.handle.requestPermission(o); return s === "granted"; } catch { return false; } }
+/** Write a design to its file, one write at a time, and never over something this project did not put there unless forced. */
+function writeLink(l, text, { ask = false, force = false } = {}) {
+  const go = async () => {
+    if (!(await mayWrite(l, ask))) { l.state = "ask"; return false; }
+    try {
+      if (l.mtime && !force) { const f = await l.handle.getFile(); if (f.lastModified !== l.mtime) { const now = await f.text(); if (now !== pretty(l.text) && now !== pretty(text)) { l.state = "changed"; return false; } } }
+      await writeTo(l.handle, pretty(text)); l.mtime = (await l.handle.getFile()).lastModified; l.text = text; l.at = Date.now(); l.state = null; l.warned = false; return true;
+    } catch (e) { l.state = e.name === "NotFoundError" ? "gone" : "failed"; return false; }
+  };
+  return (l.turn = (l.turn || Promise.resolve()).then(go));
+}
+let fileTimer = 0;
+function queueFile() { if (file && !fileTimer && file.text !== lastText) fileTimer = setTimeout(syncFile, 1200); }
+/** Bring the linked file up to date with the autosave. */
+async function syncFile() {
+  clearTimeout(fileTimer); fileTimer = 0; const l = file, id = doc.pid; if (!l || l.text === lastText) return;
+  const done = await writeLink(l, lastText); if (file !== l || doc.pid !== id) return;
+  if (done) { keepProject(record()); queueFile(); } savedLine();
+}
 async function save(elsewhere = false) {
-  endTally();
-  if (hand?.from) cancelHand(); if (cut) closeCut(true);
-  const text = fileText(), name = slug() + ".quilt.json";
+  endTally(); if (hand?.from) cancelHand(); if (cut) closeCut(true);
+  const name = slug() + ".quilt.json"; lastText = snapDoc();
   try {
-    const handle = (!elsewhere && file?.handle) || (await choosePlace("quilt", name, "Super Flannel Board design", { "application/json": [".json"] }));
-    if (handle === null) return toast("Not saved");
-    if (!handle) { download(new Blob([text], { type: "application/json" }), name); return toast("Sent to your Downloads folder"); }
-    await writeTo(handle, text); file = { handle, name: handle.name, text, at: new Date() }; toast("Saved " + handle.name);
+    if (!elsewhere && file && file.state !== "gone") {
+      const l = file;
+      if (await writeLink(l, lastText, { ask: true, force: l.state === "changed" && l.warned })) toast("Saved " + l.name);
+      else if (l.state === "changed") { l.warned = true; toast(`${l.name} was changed by something else. Press Save again to replace it, or use Save as`); }
+      else toast(l.state === "ask" ? "Not saved to the file: the browser needs your permission" : l.state === "gone" ? `${l.name} is not where it was. Press Save to choose a place` : "Could not write that file. Try Save as");
+    } else {
+      const handle = await choosePlace("quilt", name, "Super Flannel Board design", { "application/json": [".json"] });
+      if (handle === null) return toast("Not saved");
+      if (!handle) { download(new Blob([pretty(lastText)], { type: "application/json" }), name); return toast("Sent to your Downloads folder"); }
+      const open = await openIds();
+      for (const r of await allProjects()) if (r.id !== doc.pid && (await sameFile(r.file?.handle, handle))) { if (open.has(r.id)) return toast(`${handle.name} is open in another window. Choose another name`); keepProject({ ...r, file: null }); await settle(r.id); }
+      if (file && file.state !== "gone" && !(await sameFile(file.handle, handle))) { leave(); doc.pid = uid(); own(claim(doc.pid)); } // Save as starts a project of its own; the first stays in Recent with its file
+      lastText = snapDoc(); const l = { handle, name: handle.name, text: "", at: 0, mtime: 0 };
+      if (!(await writeLink(l, lastText, { ask: true }))) throw 0; file = l; toast("Saved " + handle.name);
+    }
+    stored = true; keepProject(record()); queueFile();
   } catch { toast("Could not write that file. Try Save as"); }
   savedLine();
 }
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 function savedLine() {
-  const when = file?.at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  $("saved").textContent = !file ? "Autosaved here, no file yet" : file.text === fileText() ? `Saved ${when}` : `Changed since ${when}`;
+  $("saved").textContent = !file ? "Autosaved here, no file yet" : { ask: `Autosaved here. Press Save to update ${file.name} too`, changed: `Autosaved here. ${file.name} was changed by something else`, gone: `Autosaved here. ${file.name} was moved or deleted`, failed: `Autosaved here. Could not write ${file.name}` }[file.state] || (file.text === (lastText || snapDoc()) ? `Saved ${clock(file.at)}` : "Saving…");
   $("saved").title = file ? file.name : "";
 }
+
+/* ---------- projects: one window each ---------- */
+const WINDOW = KEY + "-window"; let hold = null; // hold: resolves to the function that lets this window's project go
+function own(held) { hold = Promise.resolve(held); try { sessionStorage.setItem(WINDOW, doc.pid); } catch {} }
+/** Finish writing this window's project, then let other windows have it. */
+function leave() {
+  const held = hold, l = file, text = lastText, rec = record(), kept = stored; clearTimeout(fileTimer); fileTimer = 0; hold = null;
+  (async () => { if (kept) { if (l && l.text !== text && (await writeLink(l, text))) keepProject({ ...rec, file: linkOf(l) }); await settle(rec.id); } (await held)?.(); })();
+}
+/** Put a project on the board in place of the one that was there. */
+function putUp(d, { link = null, held, known = false } = {}) {
+  const n = lost, same = d.pid === doc.pid; if (hand?.from) cancelHand(); if (!same) leave();
+  doc = d; file = link; undo = []; redo = []; hand = null; if (!same) own(held); stored = known; lastText = pristine = snapDoc();
+  if (link && link.text === undefined) link.text = lastText;
+  setTab("paper"); reset(); $("blocks").hidden = !doc.open; closePops(); after(); fit(); savedLine(); lost = n; leftOut();
+}
+const taken = (name) => toast(`${name} is already open in another window`);
+async function openProject(id) {
+  if (id === doc.pid) return closePops();
+  const held = await claim(id, 2000), r = held && (await readProject(id)); if (!held) { closePops(); return taken((await readProject(id))?.name || "That project"); }
+  try { const d = validate(JSON.parse(r.text)); if (lost) localStorage.setItem(ASIDE, r.text); d.pid = id; putUp(d, { link: relink(r), held, known: true }); syncFile(); } catch { held(); toast("That project could not be read"); }
+}
+async function openText(raw, handle, mtime) {
+  let d, flat, id; try { const q = JSON.parse(raw); d = validate(q); flat = JSON.stringify(q); id = okId(q.pid); } catch { return toast("That file is not a Super Flannel Board design"); }
+  const n = lost, altered = !!lost || swapped, all = await allProjects(); // altered: writing it back would spoil the file
+  if (handle) { let own = null; for (const r of all) if (await sameFile(r.file?.handle, handle)) own = r.id; if (own) id = own; else if (all.find((r) => r.id === id)?.file) id = null; } // a copy of a linked file is a project of its own
+  id ||= uid(); const here = id === doc.pid, held = here ? null : await claim(id, 500); if (!here && !held) return taken(d.name);
+  const r = here ? (stored ? record() : null) : await readProject(id);
+  if (r && r.text !== flat && r.text !== r.file?.text) { const c = { ...JSON.parse(r.text), pid: uid(), name: `${r.name.slice(0, 48)} (autosaved)` }; keepProject({ ...r, id: c.pid, name: c.name, text: JSON.stringify(c), file: null }); settle(c.pid); } // the autosave had work the file does not
+  d.pid = id; lost = n; const link = handle && !altered ? { handle, name: handle.name, at: mtime, mtime } : null;
+  putUp(d, { link, held, known: true }); if (handle && altered) toast("Opened as a copy. Some fabrics or pieces are not in this version, so the file is left alone");
+  if (link) { if (!(await mayWrite(link, true))) link.state = "ask"; savedLine(); }
+}
+async function openDesign() {
+  if (!window.showOpenFilePicker) return $("openFile").click(); let handle;
+  try { [handle] = await window.showOpenFilePicker({ id: "quilt", types: [{ description: "Super Flannel Board design", accept: { "application/json": [".json"] } }] }); } catch (e) { return e.name === "AbortError" ? undefined : $("openFile").click(); }
+  try { const f = await handle.getFile(); await openText(await f.text(), handle, f.lastModified); } catch { toast("Could not read that file"); }
+}
+const dayOf = (at) => { const d = new Date(at), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5); return `${days <= 0 ? "Today" : days === 1 ? "Yesterday" : d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) })} ${clock(at)}`; };
+async function recent(sure) {
+  const [all, open] = await Promise.all([allProjects(), openIds()]), r = $("recentBtn").getBoundingClientRect(); closePops();
+  $("recentPop").innerHTML = `<h3>Recent projects</h3><p>Kept in this browser, with or without a file</p>${all.map((q) => { const here = q.id === doc.pid, away = !here && open.has(q.id); return `<div class="project"><button data-project="${q.id}" ${here || away ? "disabled" : ""}><b>${esc(String(q.name))}</b><span>${here ? "Open here" : away ? "Open in another window" : `${many(q.n | 0, "piece")}, ${dayOf(q.at)}`}${q.file ? `<br>${esc(String(q.file.name))}` : ""}</span></button>${here || away ? "" : `<button data-drop="${q.id}" class="${sure === q.id ? "danger" : ""}" aria-label="Remove ${esc(String(q.name))}" title="Remove from this list. A saved file stays where it is">${sure === q.id ? "Remove?" : "×"}</button>`}</div>`; }).join("") || "<p>Nothing yet. A project appears here as soon as you change it.</p>"}`;
+  openAt($("recentPop"), r.left, r.bottom + 8);
+}
+$("recentPop").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return; if (b.dataset.project) return openProject(b.dataset.project); const id = b.dataset.drop; if (!b.classList.contains("danger")) return recent(id);
+  const held = await claim(id); if (!held) return recent(); try { await dropProject(id); } catch { toast("Could not remove that project"); } held(); recent();
+});
 async function picture() {
   const o = doc.outline, [bw, bh] = outlineBox(); let b = { x: -bw / 2, y: -bh / 2, w: bw, h: bh };
   const e = doc.binding && !doc.open ? doc.binding.show : 0;
@@ -1209,13 +1304,13 @@ async function picture() {
 const reset = () => { dropTool(); sel = new Set(); tabSym = {}; sym = firstSym(tab); localPivot = false; parentG = null; overrides.clear(); };
 document.querySelectorAll("[data-act]").forEach((b) => (b.onclick = () => {
   const a = b.dataset.act; if (hand?.from && a !== "undo") cancelHand();
-  if (a === "new") { file = null; commit(() => (doc = blank())); hand = null; setTab("paper"); reset(); $("blocks").hidden = true; closePops(); panel(); fit(); toast("New design. Undo brings the last one back"); }
-  if (a === "open") $("openFile").click();
+  if (a === "new") { const d = blank(), kept = stored; putUp(d, { held: claim(d.pid) }); toast(kept ? "New project. The last one is under Recent" : "New project"); }
+  if (a === "open") openDesign(); if (a === "recent") $("recentPop").hidden ? recent() : closePops();
   if (a === "save") save(); if (a === "saveas") save(true);
   if (a === "image") picture();
   if (a === "undo") travel(undo, redo, "undo"); if (a === "redo") travel(redo, undo, "redo");
 }));
-$("openFile").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (!f) return; try { const d = validate(JSON.parse(await f.text())), n = lost; file = null; commit(() => (doc = d)); lost = n; hand = null; reset(); $("blocks").hidden = !doc.open; panel(); fit(); leftOut(); } catch { toast("That file is not a Super Flannel Board design"); } };
+$("openFile").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) openText(await f.text()); };
 
 /* ---------- pointer and keyboard ---------- */
 function fit() { // keep the quilt clear of the panels; narrow windows put it below the Quilt panel
@@ -1300,15 +1395,31 @@ addEventListener("resize", () => { refresh(); drawCut(); });
 
 /* ---------- start ---------- */
 const ASIDE = KEY + "-unreadable", untouched = (d) => !d.pieces.length && !d.blocks.length && !d.open, leftOut = () => lost && toast(`${many(lost, "piece")} could not be read and ${lost === 1 ? "was" : "were"} left out`);
-const safe = await readSafe(); // newer than the ordinary autosave only when the browser or computer went down before writing that one
-if (safe?.text && safe.at > (+localStorage.getItem(STAMP) || 0)) try { validate(JSON.parse(safe.text)); localStorage.setItem(KEY, safe.text); localStorage.setItem(STAMP, safe.at); } catch {}
-try { const s = localStorage.getItem(KEY); if (s) { doc = validate(JSON.parse(s)); if (lost) localStorage.setItem(ASIDE, s); leftOut(); } } catch { localStorage.setItem(ASIDE, localStorage.getItem(KEY) || ""); toast("The last design could not be read. A copy was kept."); }
-// a design an earlier version set aside comes back, unless something newer is on the board
-if (untouched(doc)) try { const s = localStorage.getItem(ASIDE), d = s && validate(JSON.parse(s)); if (d && !untouched(d)) { doc = d; localStorage.setItem(KEY, snapDoc()); localStorage.removeItem(ASIDE); toast(`${doc.name} is back`); } } catch {}
+let startNote = "";
+await inTurn(async () => {
+  await tidy(); let mine = null; try { mine = okId(sessionStorage.getItem(WINDOW)); } catch {}
+  const begin = (d, held) => { doc = d; own(held); };
+  let old = localStorage.getItem(KEY); const safe = old !== null && (await readOld()); // up to 0.35 there was one autosave for everything: it becomes a project
+  if (old !== null) {
+    if (safe?.text && safe.at > (+localStorage.getItem(KEY + "-at") || Infinity)) try { validate(JSON.parse(safe.text)); old = safe.text; } catch {}
+    let d = blank(); try { d = validate(JSON.parse(old)); if (lost) localStorage.setItem(ASIDE, old); leftOut(); } catch { localStorage.setItem(ASIDE, old); toast("The last design could not be read. A copy was kept."); }
+    // a design an earlier version set aside comes back, unless something newer is on the board
+    if (untouched(d)) try { const s = localStorage.getItem(ASIDE), q = s && validate(JSON.parse(s)); if (q && !untouched(q)) { d = q; localStorage.removeItem(ASIDE); toast(`${d.name} is back`); } } catch {}
+    let held = await claim(d.pid, 1500); if (!held) { d.pid = uid(); held = claim(d.pid); }
+    begin(d, held); stored = !untouched(d); if (stored) { lastText = snapDoc(); const r = await readProject(d.pid); file = relink(r); keepProject(record()); }
+    localStorage.removeItem(KEY); localStorage.removeItem(KEY + "-at"); return;
+  }
+  const last = (await allProjects())[0], id = mine || last?.id; // a reload keeps its project; a new window opens the latest one, unless another window has it
+  const held = id && (await claim(id, mine ? 1500 : 0)), r = held && (await readProject(id));
+  if (r) try { const d = validate(JSON.parse(r.text)); if (lost) localStorage.setItem(ASIDE, r.text); leftOut(); d.pid = id; begin(d, held); file = relink(r); stored = true; return; } catch { localStorage.setItem(ASIDE, r.text); toast("The last design could not be read. A copy was kept."); }
+  held?.(); if (id && !held) startNote = (await readProject(id))?.name || ""; const d = blank(); begin(d, claim(d.pid));
+});
+lastText = snapDoc(); if (!stored) pristine = lastText; if (file && file.text === undefined) file.text = lastText;
 $("file").title = "Version " + VERSION;
 if (innerWidth <= 1000) $("keys").classList.add("shut");
 if (doc.open) { repeats = !!doc.set?.on; $("blocks").hidden = false; $("keys").classList.add("shut"); }
 after(); fit(); if (!allCount() && !doc.blocks.length) { take(current); panel(); }
+if (startNote) { toast(`${startNote} is already open in another window. Pick another project, or start a new one`); recent(); }
 
 if ("serviceWorker" in navigator) {
   let had = !!navigator.serviceWorker.controller;
@@ -1324,4 +1435,4 @@ if ("serviceWorker" in navigator) {
 }
 
 // Read-only view for tests/browser-check.mjs
-window.flannel = { get doc() { return doc; }, get sym() { return sym; }, get step() { return step; }, get hand() { return hand; }, get land() { return land; }, get ghosts() { return ghosts; }, get bad() { return bad.size; }, get layout() { return doc.set && quiltLayout(); }, get sel() { return [...sel]; }, outline: (p) => verts(p), get tool() { return tool; }, get draft() { return draft; }, get nib() { return nib; }, get mine() { return mine; }, get count() { return allCount(); }, screen: (x, y) => [(x - cam.x) * cam.z + innerWidth / 2, (y - cam.y) * cam.z + innerHeight / 2] };
+window.flannel = { get doc() { return doc; }, get autosave() { return JSON.parse(localStorage.getItem(KEY + "/" + doc.pid))?.text; }, get file() { return file; }, projects: allProjects, get sym() { return sym; }, get step() { return step; }, get hand() { return hand; }, get land() { return land; }, get ghosts() { return ghosts; }, get bad() { return bad.size; }, get layout() { return doc.set && quiltLayout(); }, get sel() { return [...sel]; }, outline: (p) => verts(p), get tool() { return tool; }, get draft() { return draft; }, get nib() { return nib; }, get mine() { return mine; }, get count() { return allCount(); }, screen: (x, y) => [(x - cam.x) * cam.z + innerWidth / 2, (y - cam.y) * cam.z + innerHeight / 2] };
