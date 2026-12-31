@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { SHAPES } from "../site/geom.js";
-import { grow, strips, cutList, backing, frac, up8, STOCK } from "../site/cutlist.js";
+import { mirrored } from "../site/poly.js";
+import { grow, strips, cutList, tallyKey, backing, frac, up8, STOCK } from "../site/cutlist.js";
 const two = (id, seam = 0.25) => grow(SHAPES[id].v.map(([x, y]) => [x * 2, y * 2]), seam);
 const area = (v) => v.reduce((a, [x, y], i) => { const [X, Y] = v[(i + 1) % v.length]; return a + x * Y - X * y; }, 0) / 2;
 const many = (shape, n, fabric = "a") => Array.from({ length: n }, () => ({ shape, side: 2, fabric }));
@@ -68,5 +69,23 @@ test("every interval leaves the seam allowance, to within a ruler's sixteenth", 
     const wide = side * Math.sin((+id.slice(1) * Math.PI) / 180), sine = Math.sin((+id.slice(1) * Math.PI) / 180), v = grow(SHAPES[id].v.map(([x, y]) => [x * side, y * side]), seam), r = strips(v, 100, w), c = r.cuts;
     assert.equal(c.kind, "angle"); assert.equal(c.angle, +id.slice(1)); assert.ok((c.every * sine - wide) / 2 > seam - 0.0167, `${id} ${seam} ${side}`); if (c.across) assert.ok((c.across - wide) / 2 > seam - 0.0167, `across ${id} ${seam} ${side}`);
     assert.ok(c.every * r.per <= w + 1e-6); assert.ok((r.height - wide) / 2 >= seam - 1e-9);
+  }
+});
+test("pieces already cut come off the strips and amounts, never below nothing", () => {
+  const all = [...many("d45", 252), ...many("square", 10)], key = (shape, more) => tallyKey("a", { shape, side: 2, ...more });
+  const l = cutList(all, 0.25, "yard", { [key("d45")]: 240, [key("square")]: 13, [key("kite")]: 4 }), [d, q] = l.fabrics[0].rows;
+  assert.deepEqual([d.n, d.left, d.count, d.tally[0].done], [252, 12, 1, 240]); assert.deepEqual([q.n, q.left, q.count], [10, 0, undefined]);
+  assert.equal(l.fabrics[0].n, 262); assert.equal(l.fabrics[0].left, 12); assert.equal(l.fabrics[0].yards, 0.125);
+  assert.deepEqual(l.unused.map((u) => [u.fabric, u.shape, u.side, u.done]), [["a", "kite", 2, 4]]);
+  assert.equal(cutList(all, 0.25, "fat", { [key("d45")]: 252, [key("square")]: 10 }).fabrics[0].quarters, 0);
+  assert.equal(JSON.stringify(cutList(all, 0.25, "yard", {})), JSON.stringify(cutList(all, 0.25, "yard")));
+});
+test("a drawn shape keeps its count when turned, and its reflection has a count of its own", () => {
+  const id = "poly:-1,-1;2,-1;0,2", turned = "poly:1,-1;1,2;-2,0", back = mirrored(id), key = (shape) => tallyKey("a", { shape, side: 1 });
+  assert.equal(key(id), key(turned)); assert.notEqual(key(id), key(back));
+  const one = (shape) => ({ shape, side: 1, fabric: "a" }), have = { [key(id)]: 2, [key(back)]: 1 };
+  for (const order of [[id, id, turned, back, back], [back, back, turned, id, id]]) {
+    const l = cutList(order.map(one), 0.25, "yard", have), r = l.fabrics[0].rows[0];
+    assert.equal(l.unused.length, 0); assert.equal(r.left, 2); assert.deepEqual(r.tally.map((t) => [t.n, t.done]).sort(), [[2, 1], [3, 2]]); assert.equal(l.templates[0].left, 2); assert.equal(l.templates[0].leftBack, 1);
   }
 });

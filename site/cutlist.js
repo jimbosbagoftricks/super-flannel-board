@@ -75,14 +75,18 @@ export function cutText({ cuts, per, join, big }) {
   if (cuts.kind === "alternate") return cuts.marks ? `${cuts.angle}° cuts, leaning left then right. Mark ${cuts.marks.map(frac16).join(" in, then ")} in along the edge, and repeat` : `${cuts.angle}° cuts in a zigzag, points every ${e} along each edge`;
   return cuts.pair ? `trace a pair every ${e}, one of them turned end for end` : `trace one piece every ${e}`;
 }
+/** What a tally of finished cutting is filed under: a drawn shape counts as the same however it is turned, its reflection does not. */
+export const tallyKey = (fabric, { shape, side, label, raw }, back) => [fabric, isPoly(shape) ? form(back ? mirrored(shape) : shape) : shape, side, label || "", raw ? 1 : ""].join("|");
 /**
  * pieces: [{shape, side, fabric}], and for quilt parts a label, and raw when the
  * size already includes seams. Long narrow parts are joined from strips (row.join). Returns one entry per fabric plus paper counts.
  * Rows too big for a fat quarter fall back to yardage (row.yard); rows too big
  * even for that have no strips and are marked row.big. Rectangles need no paper.
+ * have: how many are already cut, by tallyKey. Strips and amounts are for the row.left still to cut; row.tally has the counts,
+ * reversed pieces apart. Cut pieces the design has no row for come back in unused.
  */
-export function cutList(pieces, seam, stock) {
-  const S = STOCK[stock], fabrics = new Map(), papers = new Map(), templates = new Map(), known = new Map();
+export function cutList(pieces, seam, stock, have = {}) {
+  const S = STOCK[stock], fabrics = new Map(), papers = new Map(), templates = new Map(), known = new Map(), seen = new Set();
   const base = (id) => { // the same drawn shape, turned or reflected, shares one template
     if (!isPoly(id)) return [id, 0]; const f = form(id); if (known.has(f)) return known.get(f);
     known.set(f, [id, 0]); const m = form(mirrored(id)); if (m !== f) known.set(m, [id, 1]); return known.get(f);
@@ -93,10 +97,15 @@ export function cutList(pieces, seam, stock) {
     if (!fabrics.has(p.fabric)) fabrics.set(p.fabric, new Map()); const f = fabrics.get(p.fabric), o = f.get(key) || { n: 0, back: 0 }; o.n++; o.back += back; f.set(key, o);
   }
   const split = (key, n) => { const [shape, side, label, raw] = key.split("|"); return { shape, side: +side, n, ...(label && { label }), ...(raw && { raw: true }) }; };
-  const row = ([k, { n, back }]) => {
-    const q = split(k, n), edge = q.raw ? 0 : seam, full = grow(shapeOf(q.shape).v.map(([x, y]) => [x * q.side, y * q.side]), edge), v = isPoly(q.shape) ? hull(full) : full; if (back) q.back = back;
+  const row = (fabric) => ([k, { n: total, back: turned }]) => {
+    const q = split(k, total), side = (n, reversed) => { const key = tallyKey(fabric, q, reversed); seen.add(key); return { key, n, done: have[key] || 0, reversed }; };
+    q.tally = [...(total > turned ? [side(total - turned, false)] : []), ...(turned ? [side(turned, true)] : [])];
+    const left = (reversed) => q.tally.reduce((a, t) => a + (t.reversed === reversed ? Math.max(0, t.n - t.done) : 0), 0), back = left(true), n = left(false) + back; q.left = n;
+    if (isPoly(q.shape)) { const t = templates.get(q.shape); t.left = (t.left || 0) + n; t.leftBack = (t.leftBack || 0) + back; }
+    const edge = q.raw ? 0 : seam, full = grow(shapeOf(q.shape).v.map(([x, y]) => [x * q.side, y * q.side]), edge), v = isPoly(q.shape) ? hull(full) : full; if (turned) q.back = turned;
     const sided = (f) => { if (!f || !back) return f; const count = Math.ceil((n - back) / f.per) + Math.ceil(back / f.per); return { ...f, count, used: count * f.height }; }; // reversed pieces get strips of their own
     if (isRect(q.shape)) q.cut = rectSize(q.shape).map((d) => up8(d + 2 * edge));
+    if (!n) return q;
     const way = isRect(q.shape) ? "eighth" : isPoly(q.shape) ? "trace" : "even", fit = sided(strips(v, n, S.w, S.h, way));
     if (q.cut && Math.min(...q.cut) <= 13 && Math.max(...q.cut) > S.w) {
       const height = Math.min(...q.cut), count = Math.ceil((n * Math.max(...q.cut)) / (S.w - 2 * seam) - EPS);
@@ -105,13 +114,15 @@ export function cutList(pieces, seam, stock) {
     if (fit) return { ...q, ...fit, yard: !S.h };
     const long = S.h && sided(strips(v, n, STOCK.yard.w, Infinity, way)); return long ? { ...q, ...long, yard: true } : { ...q, big: true };
   };
+  const list = [...fabrics].map(([fabric, m]) => {
+    const rows = [...m].map(row(fabric)), tall = (yard) => rows.filter((r) => r.left && !r.big && r.yard === yard).flatMap((r) => Array(r.count).fill(r.height));
+    return { fabric, n: rows.reduce((a, r) => a + r.n, 0), left: rows.reduce((a, r) => a + r.left, 0), rows, ...amount(tall(true), STOCK.yard), ...(S.h ? amount(tall(false), S) : {}) };
+  }).sort((a, b) => b.n - a.n);
   return {
     papers: [...papers].map(([k, n]) => split(k, n)),
     templates: [...templates.values()].map((t) => { const v = grow(shapeOf(t.shape).v, seam), size = (k) => up8(Math.max(...v.map((p) => p[k])) - Math.min(...v.map((p) => p[k]))); return { ...t, cut: v, w: size(1), h: size(0) }; }),
-    fabrics: [...fabrics].map(([fabric, m]) => {
-      const rows = [...m].map(row), tall = (yard) => rows.filter((r) => !r.big && r.yard === yard).flatMap((r) => Array(r.count).fill(r.height));
-      return { fabric, n: rows.reduce((a, r) => a + r.n, 0), rows, ...amount(tall(true), STOCK.yard), ...(S.h ? amount(tall(false), S) : {}) };
-    }).sort((a, b) => b.n - a.n),
+    fabrics: list,
+    unused: Object.entries(have).filter(([k, n]) => n && !seen.has(k)).map(([key, done]) => { const [fabric, ...rest] = key.split("|"); return { key, fabric, done, ...split(rest.join("|"), 0) }; }),
   };
 }
 function amount(heights, S) {
