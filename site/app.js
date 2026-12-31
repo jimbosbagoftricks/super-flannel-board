@@ -6,7 +6,7 @@ import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockF
 import { keepSafe, readSafe } from "./safe.js";
 import { STOCK, cutList, backing, bindingStrips, frac, cutText } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.35.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.35.1", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -1316,7 +1316,9 @@ if ("serviceWorker" in navigator) {
     const prompt = (w) => { $("updateBar").hidden = false; $("updateNow").onclick = () => { if (hand?.from) cancelHand(); closeCut(true); store(); w.postMessage({ type: "SKIP_WAITING" }); }; $("updateLater").onclick = () => ($("updateBar").hidden = true); };
     if (reg.waiting && navigator.serviceWorker.controller) prompt(reg.waiting);
     reg.addEventListener("updatefound", () => { const w = reg.installing; w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) prompt(w); }); });
-    const check = () => reg.update().catch(() => {}); addEventListener("focus", check); setInterval(check, 600000);
+    let last = Date.now(); const check = () => { last = Date.now(); reg.update().catch(() => {}); };
+    for (const e of ["focus", "online", "pageshow"]) addEventListener(e, check); document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+    setInterval(() => { if (!document.hidden && Date.now() - last >= 55000) check(); }, 5000); // every minute while in view, and within seconds of waking from sleep
   }).catch(() => {});
   let reloaded = false; navigator.serviceWorker.addEventListener("controllerchange", () => { if (!had) { had = true; return; } if (!reloaded) { reloaded = true; location.reload(); } });
 }
