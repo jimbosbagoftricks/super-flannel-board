@@ -3,9 +3,9 @@ import { polyId, polyOf, mirrored, form, simple, convex, centroid, clean, area, 
 import { reflow } from "./reflow.js";
 import { asPiece, slice, pen, nudge, gridLines, lineCopies, readInches, pointCopy } from "./draw.js";
 import { SETS, TURNS, PLAIN, newSet, setKind, layout, inCell, triSquares, blockFacts } from "./blocks.js";
-import { STOCK, cutList, backing, bindingStrips, frac } from "./cutlist.js";
+import { STOCK, cutList, backing, bindingStrips, frac, cutText } from "./cutlist.js";
 import { FABRICS, RENAMED, PLAINS } from "./fabrics.js";
-const VERSION = "0.33.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
+const VERSION = "0.34.0", KEY = "super-flannel-board-v1", STEPS = [0, 5, 15, 22.5, 30, 45, 60, 90];
 const $ = (id) => document.getElementById(id), cv = $("board"), g = cv.getContext("2d");
 const CENTER = { cx: 0, cy: 0 };
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -1091,6 +1091,7 @@ function listData() {
   if (bad.size) notes.push(`${many(bad.size, "overlapping piece")} still counted. Fix the red ones first.`);
   if (over) notes.push(`${many(over, "piece")} reach past the outline. They are counted whole, to be trimmed after sewing.`);
   notes.push(...blockNotes);
+  if (l.fabrics.some((f) => f.rows.some((q) => cutText(q).includes("°")))) notes.push("Cut intervals: trim the end of the strip to the angle first, then measure along the strip's long edge. Take every mark from that same end so small errors don't add up.");
   notes.push("Amounts have nothing extra for mistakes, and cutting around chosen motifs takes more fabric than strips.");
   const bind = doc.binding && !doc.open && o.on ? bindingStrips(o.w, o.h, doc.binding.cut) : null;
   return { ...l, notes, counts, bind, total: allCount(), any: all.length > 0, hidden, title: doc.open ? `${blockOf(doc.open).name}, one block` : doc.name, back: o.on && !hidden ? backing(o.w, o.h, prefs.seam) : null };
@@ -1116,7 +1117,7 @@ function drawList() {
   $("listSub").textContent = `${many(l.total, "piece")}, cut in strips across the fabric. Every size here includes the ${frac(prefs.seam)} in seam allowance on all sides.`;
   $("listBody").innerHTML = !l.any ? "<p>Nothing on the board yet.</p>" : `
     <table><thead><tr><th colspan="2">Fabric</th><th>Pieces</th><th>Cut</th><th>You need</th></tr></thead><tbody>${l.fabrics.map((f) => f.rows.map((q, i) => `<tr class="${i ? "" : "first"}">${i ? "" : `<td rowspan="${f.rows.length}"><i class="chip" style="${chip(f.fabric)}"></i></td><td rowspan="${f.rows.length}">${fabName(f.fabric)}</td>`}
-      <td><span class="cell">${shapeIcon(q.shape)}<span><b>${q.n}</b> ${esc(partName(q, l))}</span></span></td><td>${q.cut ? `<b>${q.cut.map(frac).join(" × ")} in</b> each<br><small>${how(q)}${q.raw ? "" : ", seams included"}</small>` : `${many(q.count, "strip")}, <b>${frac(q.height)} in</b> wide<br><small>${q.per} per strip, seams included</small>`}</td>${i ? "" : `<td rowspan="${f.rows.length}"><b>${buy(f)}</b></td>`}</tr>`).join("")).join("")}</tbody></table>
+      <td><span class="cell">${shapeIcon(q.shape)}<span><b>${q.n}</b> ${esc(partName(q, l))}</span></span></td><td>${q.cut ? `<b>${q.cut.map(frac).join(" × ")} in</b> each<br><small>${how(q)}${q.raw ? "" : ", seams included"}</small>` : `${many(q.count, "strip")}, <b>${frac(q.height)} in</b> wide<br><small>${q.per} per strip, seams included</small>`}${cutText(q) ? `<div class="every"><b>Cut interval:</b> ${cutText(q)}</div>` : ""}</td>${i ? "" : `<td rowspan="${f.rows.length}"><b>${buy(f)}</b></td>`}</tr>`).join("")).join("")}</tbody></table>
     ${b ? `<h4>Background</h4><p><i class="chip" style="${chip(doc.bg)}"></i> ${fabName(doc.bg)}: cut ${b.panels > 1 ? `${b.panels} joined panels to make ` : ""}<b>${frac(b.w)} × ${frac(b.h)} in</b>, from ${frac(b.yards)} yd of 42 in fabric${l.fabrics.some((f) => f.fabric === doc.bg) ? ", on top of the pieces above" : ""}.</p>` : l.hidden ? "" : "<h4>Background</h4><p>Turn the outline on to size the background.</p>"}
     ${l.bind ? `<h4>Binding</h4><p><i class="chip" style="${chip(doc.binding.fabric)}"></i> ${bindText(l.bind)}. Not included in the amounts above.</p>` : ""}
     ${l.counts.length ? `<h4>Blocks to make</h4><p>${l.counts.map(([n, k]) => `<b>${k}</b> ${esc(n)}`).join("<br>")}</p>` : ""}
@@ -1126,7 +1127,7 @@ function drawList() {
 }
 function listText() {
   const l = listData(), b = l.back;
-  return [`${l.title} cut list`, `${l.total} pieces. Cut sizes include ${frac(prefs.seam)} in seam allowance on all sides.`, "", ...l.fabrics.flatMap((f) => [`${fabName(f.fabric)}: ${buy(f)}`, ...f.rows.map((q) => `  ${q.n} ${partName(q, l)}: ${q.cut ? `cut ${q.cut.map(frac).join(" x ")} in each. ` : ""}${how(q)}`)]),
+  return [`${l.title} cut list`, `${l.total} pieces. Cut sizes include ${frac(prefs.seam)} in seam allowance on all sides.`, "", ...l.fabrics.flatMap((f) => [`${fabName(f.fabric)}: ${buy(f)}`, ...f.rows.map((q) => `  ${q.n} ${partName(q, l)}: ${q.cut ? `cut ${q.cut.map(frac).join(" x ")} in each. ` : ""}${how(q)}${cutText(q) ? `. Cut interval: ${cutText(q)}` : ""}`)]),
     ...(b ? ["", `Background, ${fabName(doc.bg)}: ${frac(b.w)} x ${frac(b.h)} in${b.panels > 1 ? ` from ${b.panels} joined panels` : ""}, ${frac(b.yards)} yd`] : []), ...(l.bind ? ["", `Binding, ${bindText(l.bind)}`] : []), ...(l.counts.length ? ["", "Blocks to make:", ...l.counts.map(([n, k]) => `  ${k} ${n}`)] : []), ...(l.templates.length ? ["", "Templates for drawn shapes (size with seams):", ...l.templates.map((t) => `  ${templateName(t.shape, l)}: ${frac(t.w)} x ${frac(t.h)} in, cut ${t.n - t.back}${t.back ? `, and ${t.back} reversed` : ""}`)] : []), ...(l.papers.length ? ["", "Paper templates (finished size, no seam allowance):"] : []), ...l.papers.map((p) => `  ${p.n} ${shapeOf(p.shape).name}, ${long(p.side)} in`), "", ...l.notes].join("\n");
 }
 $("listClose").onclick = closeList;

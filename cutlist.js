@@ -18,22 +18,62 @@ function span(v, y) {
   v.forEach(([x, a], i) => { const [X, b] = v[(i + 1) % v.length]; if (Math.abs(a - y) < EPS) add(x); if ((a - y) * (b - y) < 0) add(x + ((X - x) * (y - a)) / (b - a)); });
   return [l, r];
 }
-/** Fewest inches of strips for n copies: try each edge on the strip, all one way or alternately flipped. */
-export function strips(v, n, width, tallest = Infinity) {
+const S16 = 16, near16 = (n) => Math.round(n * S16) / S16, up16 = (n) => Math.ceil(n * S16 - EPS) / S16;
+/** 2.8125 -> 2 13/16 */
+export function frac16(n) { const e = Math.round(n * S16); if (e % 2 === 0) return frac(e / S16); const w = Math.floor(e / S16); return (w ? w + " " : "") + (e % S16) + "/16"; }
+/** The shape lying with edge i along the bottom of a strip, the same turned end for end, and how far apart copies sit. */
+function lay(v, i) {
+  const [x0, y0] = v[i], [x1, y1] = v[(i + 1) % v.length], l = Math.hypot(x1 - x0, y1 - y0), c = (x1 - x0) / l, s = (y1 - y0) / l;
+  const P = v.map(([x, y]) => [(x - x0) * c + (y - y0) * s, -(x - x0) * s + (y - y0) * c]), H = Math.max(...P.map((p) => p[1])), F = P.map(([x, y]) => [-x, H - y]);
+  const ys = [...P, ...F].map((p) => p[1]).filter((y) => y > -EPS && y < H + EPS), gap = (A, B) => Math.max(...ys.map((y) => span(A, y)[1] - span(B, y)[0]));
+  const min = (A) => Math.min(...A.map((p) => p[0])), dx = min(P) - min(F), even = F.every(([x, y]) => P.some(([X, Y]) => Math.abs(x + dx - X) < 1e-4 && Math.abs(y - Y) < 1e-4)); // even: turning it end for end changes nothing
+  return { P, F, H, gap, even };
+}
+/** Where the crosscuts go for copies laid all one way or alternately, as lengths along the strip's edge that a ruler can show. */
+function crosscuts({ P, H }, cycle, flip, least, way) {
+  const at = (y) => { const [a, b] = span(P, y); return b - a; }, low = at(0), top = at(H), straight = P.every((p) => Math.abs(p[1]) < EPS || Math.abs(p[1] - H) < EPS), [l0, r0] = span(P, 0), [l1, r1] = span(P, H), lean = (d) => Math.round((Math.atan2(H, Math.abs(d)) * 180) / Math.PI), L = lean(l1 - l0), R = lean(r1 - r0);
+  const fit = (n) => (way === "eighth" ? up8(least) : way === "tight" ? near16(least) : Math.max(near16(n), up16(least - 1 / 32)));
+  const piece = { kind: "piece", every: way === "trace" ? up16(least) : fit(cycle), pair: flip }; if (way === "trace" || !straight) return piece;
+  if (!flip) {
+    if (L === 90 && R === 90) return { kind: "straight", every: fit(cycle) }; if (Math.abs(low - top) > 1e-4) return piece;
+    const sine = Math.sin(Math.atan2(H, Math.abs(l1 - l0))), across = near16(fit(cycle) * sine); return { kind: "angle", angle: L, every: fit(cycle), ...(across > least * sine - 0.01 && { across }) }; // left out when rounding would eat into the seam
+  }
+  if (L === 90 || R === 90) return top < EPS || low < EPS ? { kind: "half", every: fit(cycle) } : piece;
+  if (L !== R) return piece;
+  if (top < EPS) return { kind: "alternate", angle: L, every: fit(cycle) };
+  const every = fit(cycle), long = near16(low); return { kind: "alternate", angle: L, every, marks: [long, every - long] };
+}
+/**
+ * Fewest inches of strips for n copies: try each edge on the strip, all one way or alternately flipped.
+ * Strips are rounded up to an eighth. The crosscuts spread that extra evenly, so a diamond stays a true diamond, unless that would cost a piece per strip.
+ * way: "even" for paper shapes, "eighth" for rectangles, "trace" for drawn shapes.
+ */
+export function strips(v, n, width, tallest = Infinity, way = "even") {
   let best = null;
-  v.forEach(([x0, y0], i) => {
-    const [x1, y1] = v[(i + 1) % v.length], l = Math.hypot(x1 - x0, y1 - y0), c = (x1 - x0) / l, s = (y1 - y0) / l;
-    const P = v.map(([x, y]) => [(x - x0) * c + (y - y0) * s, -(x - x0) * s + (y - y0) * c]), H = Math.max(...P.map((p) => p[1])), F = P.map(([x, y]) => [-x, H - y]);
-    const ys = [...P, ...F].map((p) => p[1]).filter((y) => y > -EPS && y < H + EPS), gap = (A, B) => Math.max(...ys.map((y) => span(A, y)[1] - span(B, y)[0])), ends = (A) => [Math.min(...A.map((p) => p[0])), Math.max(...A.map((p) => p[0]))];
-    for (const pair of [[P, P], [P, F]]) {
-      const step = [gap(pair[0], pair[1]), gap(pair[1], pair[0])]; let at = 0, left = Infinity, right = -Infinity, per = 0;
-      for (;;) { const [a, b] = ends(pair[per % 2]); left = Math.min(left, at + a); right = Math.max(right, at + b); if (right - left > width + EPS) break; at += step[per % 2]; per++; }
-      const height = up8(H); if (!per || height > tallest + EPS) continue;
-      const count = Math.ceil(n / per), used = count * height;
-      if (!best || used < best.used - EPS || (used < best.used + EPS && height < best.height)) best = { per, height, count, used };
+  v.forEach((_, i) => {
+    const exact = lay(v, i), height = up8(exact.H); if (height > tallest + EPS) return;
+    const extra = way === "even" ? (height - exact.H) / (lay(grow(v, 1), i).H - exact.H) : 0, roomy = extra > EPS ? lay(grow(v, extra), i) : exact;
+    for (const flip of exact.even ? [false] : [false, true]) {
+      const steps = (q) => (flip ? [q.gap(q.P, q.F), q.gap(q.F, q.P)] : [q.gap(q.P, q.P), 0]), sum = (a) => a[0] + a[1], least = sum(steps(exact)); let mine = null;
+      for (const [q, how] of way === "even" ? [[roomy, "even"], [exact, "tight"]] : [[exact, way]]) {
+        const own = steps(q), cuts = crosscuts(q, sum(own), flip, least, how), k = cuts.every / sum(own), ends = (A) => [Math.min(...A.map((p) => p[0])), Math.max(...A.map((p) => p[0]))]; let at = 0, left = Infinity, right = -Infinity, per = 0;
+        for (;;) { const odd = flip && per % 2, [a, b] = ends(odd ? q.F : q.P); left = Math.min(left, at + a); right = Math.max(right, at + b); if (right - left > width + EPS) break; at += own[odd ? 1 : 0] * k; per++; }
+        if (per && (!mine || per > mine.per)) mine = { per, height, cuts };
+      }
+      if (!mine) continue; const count = Math.ceil(n / mine.per), used = count * height;
+      if (!best || used < best.used - EPS || (used < best.used + EPS && height < best.height)) best = { ...mine, count, used };
     }
   });
   return best;
+}
+/** The crosscuts in words, or nothing when a strip holds a single piece. */
+export function cutText({ cuts, per, join, big }) {
+  if (!cuts || per < 2 || join || big) return ""; const e = `${frac16(cuts.every)} in`;
+  if (cuts.kind === "straight") return `straight cuts every ${e}`;
+  if (cuts.kind === "angle") return `${cuts.angle}° cuts every ${e} along the edge${cuts.across ? ` (${frac16(cuts.across)} in straight across)` : ""}`;
+  if (cuts.kind === "half") return `straight cuts every ${e}, then cut each square corner to corner`;
+  if (cuts.kind === "alternate") return cuts.marks ? `${cuts.angle}° cuts, leaning left then right. Mark ${cuts.marks.map(frac16).join(" in, then ")} in along the edge, and repeat` : `${cuts.angle}° cuts in a zigzag, points every ${e} along each edge`;
+  return cuts.pair ? `trace a pair every ${e}, one of them turned end for end` : `trace one piece every ${e}`;
 }
 /**
  * pieces: [{shape, side, fabric}], and for quilt parts a label, and raw when the
@@ -57,13 +97,13 @@ export function cutList(pieces, seam, stock) {
     const q = split(k, n), edge = q.raw ? 0 : seam, full = grow(shapeOf(q.shape).v.map(([x, y]) => [x * q.side, y * q.side]), edge), v = isPoly(q.shape) ? hull(full) : full; if (back) q.back = back;
     const sided = (f) => { if (!f || !back) return f; const count = Math.ceil((n - back) / f.per) + Math.ceil(back / f.per); return { ...f, count, used: count * f.height }; }; // reversed pieces get strips of their own
     if (isRect(q.shape)) q.cut = rectSize(q.shape).map((d) => up8(d + 2 * edge));
-    const fit = sided(strips(v, n, S.w, S.h));
+    const way = isRect(q.shape) ? "eighth" : isPoly(q.shape) ? "trace" : "even", fit = sided(strips(v, n, S.w, S.h, way));
     if (q.cut && Math.min(...q.cut) <= 13 && Math.max(...q.cut) > S.w) {
       const height = Math.min(...q.cut), count = Math.ceil((n * Math.max(...q.cut)) / (S.w - 2 * seam) - EPS);
       if (!fit || count * height < fit.used) return { ...q, join: true, height, count, used: count * height, yard: !S.h };
     }
     if (fit) return { ...q, ...fit, yard: !S.h };
-    const long = S.h && sided(strips(v, n, STOCK.yard.w)); return long ? { ...q, ...long, yard: true } : { ...q, big: true };
+    const long = S.h && sided(strips(v, n, STOCK.yard.w, Infinity, way)); return long ? { ...q, ...long, yard: true } : { ...q, big: true };
   };
   return {
     papers: [...papers].map(([k, n]) => split(k, n)),
