@@ -50,3 +50,23 @@ test("rectangles: cut size, strips, no papers, and too big for a fat quarter", (
 
 import { bindingStrips } from "../site/cutlist.js";
 test("binding strips", () => { assert.deepEqual(bindingStrips(24, 24, 2.5), { count: 3, cut: 2.5, length: 106, yards: 0.25 }); });
+
+import { cutText, frac16 } from "../site/cutlist.js";
+const say = (shape, seam = 0.25, side = 2, stock = "yard", n = 100) => cutText(cutList(Array.from({ length: n }, () => ({ shape, side, fabric: "a" })), seam, stock).fabrics[0].rows[0]);
+test("cut intervals, worked by hand", () => {
+  assert.equal(say("d45"), "45° cuts every 2 13/16 in along the edge (2 in straight across)"); // a 2 in strip: 2 / sin 45 = 2.83
+  assert.equal(say("d45", 0.375), "45° cuts every 3 1/16 in along the edge (2 3/16 in straight across)"); // 2.164 / sin 45 = 3.06
+  assert.equal(say("d60"), "60° cuts every 2 5/8 in along the edge (2 1/4 in straight across)"); // 2.25 / sin 60 = 2.6
+  assert.equal(say("square"), "straight cuts every 2 1/2 in"); assert.equal(say("righttri"), "straight cuts every 2 7/8 in, then cut each square corner to corner");
+  assert.equal(say("triangle"), "60° cuts in a zigzag, points every 2 7/8 in along each edge"); assert.match(say("halfhex"), /^60° cuts, leaning left then right\. Mark 4 7\/8 in, then 2 5\/16 in/);
+  assert.equal(say("hexagon"), "trace one piece every 4 5/8 in"); assert.match(say("kite"), /^trace a pair every/);
+  assert.equal(say("rect:4.5x5", 0.25, 1), "straight cuts every 5 in"); assert.equal(say("rect:4.5x5", 0.25, 1, "yard", 20), "straight cuts every 5 1/2 in"); // 5 1/2 in strips, or 5 in strips for fewer assert.equal(say("rect:3x40", 0.25, 1), ""); // one to a strip
+  assert.deepEqual([2.8125, 2.5, 3, 0.0625].map(frac16), ["2 13/16", "2 1/2", "3", "1/16"]);
+});
+test("every interval leaves the seam allowance, to within a ruler's sixteenth", () => {
+  for (const id of ["d30", "d45", "d60", "d72"]) for (const seam of [0.125, 0.25, 0.375, 0.5]) for (const side of [0.5, 1, 1.25, 2, 3, 4]) for (const w of [42, 21]) {
+    const wide = side * Math.sin((+id.slice(1) * Math.PI) / 180), sine = Math.sin((+id.slice(1) * Math.PI) / 180), v = grow(SHAPES[id].v.map(([x, y]) => [x * side, y * side]), seam), r = strips(v, 100, w), c = r.cuts;
+    assert.equal(c.kind, "angle"); assert.equal(c.angle, +id.slice(1)); assert.ok((c.every * sine - wide) / 2 > seam - 0.0167, `${id} ${seam} ${side}`); if (c.across) assert.ok((c.across - wide) / 2 > seam - 0.0167, `across ${id} ${seam} ${side}`);
+    assert.ok(c.every * r.per <= w + 1e-6); assert.ok((r.height - wide) / 2 >= seam - 1e-9);
+  }
+});
